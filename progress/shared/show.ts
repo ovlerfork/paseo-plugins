@@ -11,8 +11,9 @@ const QUESTION_STATE: Record<QuestionState, string> = {
 };
 
 // The dashboard as plain text, so an agent can check what the user sees.
-export function dashboardText(dashboard: Dashboard, nowMs: number): string {
-  if (!dashboard.run && !dashboard.tickets.length) return 'No run yet. Start one with: paseo-progress start "<title>"';
+// `leftOut` counts the tickets of others that `dashboard` was cut down by.
+export function dashboardText(dashboard: Dashboard, nowMs: number, leftOut = 0): string {
+  if (!dashboard.run && !dashboard.tickets.length && !leftOut) return 'No run yet. Start one with: paseo-progress start "<title>"';
   const lines: string[] = [];
   const when = (iso: string) => `${formatClock(iso)} (${formatAgo(iso, nowMs)})`;
   lines.push(dashboard.run?.title ?? "Progress");
@@ -48,9 +49,16 @@ export function dashboardText(dashboard: Dashboard, nowMs: number): string {
   lines.push("", `${dashboard.run?.itemLabel ?? "Ticket"}s`);
   for (const ticket of dashboard.tickets) {
     const stage = ticket.status === "working" && ticket.stage ? `, ${ticket.stage} stage` : "";
-    const status = ticket.waitingFor ? `Waiting for ${ticket.waitingFor.id}` : STATUS[ticket.status];
+    const other = ticket.waitingFor;
+    // A ticket waited for that isn't listed here is named, or its id says nothing.
+    const named = other && !dashboard.tickets.some((entry) => entry.id === other.id) ? ` (${other.title})` : "";
+    const status = other ? `Waiting for ${other.id}${named}` : STATUS[ticket.status];
     lines.push(`  ${ticket.id}  ${status}${stage}  ${formatMinutes(ticket.estimateMin)}  ${ticket.title}`);
     if (ticket.source) lines.push(`      Source: ${ticket.source.path ?? ticket.source.url}${ticket.source.label ? ` (${ticket.source.label})` : ""}`);
+  }
+  if (leftOut) {
+    const label = (dashboard.run?.itemLabel ?? "Ticket").toLowerCase();
+    lines.push(`${leftOut} other ${leftOut === 1 ? `${label} is` : `${label}s are`} left out; "show --all" prints ${leftOut === 1 ? "it" : "them"}.`);
   }
   if (dashboard.questions.open.length) {
     lines.push("", "Questions waiting");

@@ -435,7 +435,7 @@ function nextIds(all: ProgressEvent[], inRun: ProgressEvent[]): NextIds {
   };
 }
 
-function progress(tickets: Ticket[], startedAt: string | undefined): Dashboard["progress"] {
+export function progress(tickets: Ticket[], startedAt: string | undefined): Dashboard["progress"] {
   const counted = tickets.filter((ticket) => ticket.status !== "skipped");
   const totalMin = counted.reduce((sum, ticket) => sum + ticket.estimateMin, 0);
   const doneMin = counted.filter((ticket) => ticket.status === "done").reduce((sum, ticket) => sum + ticket.estimateMin, 0);
@@ -524,7 +524,7 @@ function plural(count: number, noun: string): string {
   return `${count} ${count === 1 ? noun : `${noun}s`}`;
 }
 
-function headline(tickets: Ticket[], itemLabel: string, waiting: number, stuck: number): HeadlinePart[] {
+export function headline(tickets: Ticket[], itemLabel: string, waiting: number, stuck: number): HeadlinePart[] {
   const counted = tickets.filter((ticket) => ticket.status !== "skipped");
   const done = counted.filter((ticket) => ticket.status === "done").length;
   const parts: HeadlinePart[] = [{ text: `${done} of ${plural(counted.length, itemLabel.toLowerCase())} done`, tone: "normal" }];

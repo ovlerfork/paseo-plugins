@@ -77,7 +77,9 @@ const ticketSource = z.string().describe("Spec file path or http(s) link where t
 
 // Keyed by name, so the compiler holds this to the shared list.
 const tools: Record<ProgressToolName, Tool> = {
-  progress_show: commandTool("Show", "show", z.object({}), () => ["show"]),
+  progress_show: commandTool("Show", "show", z.object({ all: z.boolean().optional().describe("Print everyone's tickets") }), ({ all }) =>
+    all ? ["show", "--all"] : ["show"],
+  ),
   progress_start: commandTool(
     "Start run",
     "start",

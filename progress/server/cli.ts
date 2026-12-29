@@ -12,6 +12,7 @@ import {
   clearFinished,
   InvalidEvent,
   readProgress,
+  readRun,
   type ClearedTickets,
   type EventDraft,
 } from "./progress-file.ts";
@@ -20,6 +21,8 @@ import { installLauncher } from "./launcher.ts";
 import { clearRemovedWorktrees, findStore, historyFolder, saveRunCopy } from "./store.ts";
 import { readQuestionMode } from "./question-mode.ts";
 import { dashboardText } from "../shared/show.ts";
+import { dashboardPart } from "../shared/part.ts";
+import { listAgents, partOf, type AgentRecord } from "./agents.ts";
 import { formatMinutes } from "../shared/format.ts";
 import { imageMimeType } from "../shared/attachments.ts";
 import { homedir } from "node:os";
@@ -31,6 +34,8 @@ export interface CliOptions {
   // The Paseo agent running the command, recorded on each event it writes.
   agentId?: string;
   agentCwd?: string;
+  // Paseo's agents, to tell which tickets `show` is about for `agentId`.
+  listAgents?: () => Promise<AgentRecord[]>;
 }
 
 class UsageError extends Error {}
@@ -530,10 +535,31 @@ function guessKind(target: string, isUrl: boolean, cwd: string): (typeof DELIVER
   return "file";
 }
 
-const SHOW_SUMMARY = "Print the dashboard as text: what the user sees in the Progress panel.";
+const SHOW_SUMMARY =
+  "Print the dashboard as text: what the user sees in the Progress panel. An agent that another agent started gets only its part: the tickets of its coordinator and the agents below that, or its own when it has no coordinator. --all prints everyone's.";
 const INSTALL_SUMMARY =
   "Write the paseo-progress launcher (default ~/.local/bin/paseo-progress). It runs this command from whichever copy of the plugin Paseo is running.";
 const DEFAULT_LAUNCHER = "~/.local/bin/paseo-progress";
+
+// Null is the whole board: a shell, or a list of agents Paseo can't give.
+async function partFor({ agentId, listAgents: list = listAgents }: CliOptions): Promise<Set<string> | null> {
+  if (!agentId) return null;
+  try {
+    return partOf(agentId, await list());
+  } catch {
+    return null;
+  }
+}
+
+async function show(options: CliOptions, all: boolean, now: Date): Promise<string> {
+  const root = progressRoot(options.cwd, options.agentCwd);
+  const store = await findStore(root);
+  let { dashboard } = await readProgress(store.directory, now);
+  let leftOut = 0;
+  const part = all ? null : await partFor(options);
+  if (part) ({ dashboard, leftOut } = dashboardPart(dashboard, await readRun(store.directory), part));
+  return `Worktree: ${root}\n${modeLine(await readQuestionMode())}\n\n${dashboardText(dashboard, now.getTime(), leftOut)}`;
+}
 
 // The agent tools describe themselves with the summaries agents see in --help.
 export function commandSummary(name: string): string {
@@ -551,7 +577,7 @@ function help(): string {
     `Add --help after any command for its options.`,
     "",
     ...Object.values(commands).flatMap((command) => [`  ${command.usage}`, `      ${command.summary}`]),
-    `  show`,
+    `  show [--all]`,
     `      ${SHOW_SUMMARY}`,
     `  install-launcher [path]`,
     `      ${INSTALL_SUMMARY}`,
@@ -568,14 +594,11 @@ export async function runCli(argv: string[], options: CliOptions): Promise<numbe
   }
   if (first === "show" || first === "install-launcher") {
     if (argv.slice(1).includes("--help") || argv.slice(1).includes("-h")) {
-      out(first === "show" ? `Usage: ${USAGE_NAME} show\n\n${SHOW_SUMMARY}` : `Usage: ${USAGE_NAME} install-launcher [path]\n\n${INSTALL_SUMMARY}`);
+      out(first === "show" ? `Usage: ${USAGE_NAME} show [--all]\n\n${SHOW_SUMMARY}` : `Usage: ${USAGE_NAME} install-launcher [path]\n\n${INSTALL_SUMMARY}`);
       return 0;
     }
     if (first === "show") {
-      const root = progressRoot(options.cwd, options.agentCwd);
-      const store = await findStore(root);
-      const { dashboard } = await readProgress(store.directory, now());
-      out(`Worktree: ${root}\n${modeLine(await readQuestionMode())}\n\n${dashboardText(dashboard, now().getTime())}`);
+      out(await show(options, argv.includes("--all"), now()));
       return 0;
     }
     const target = resolve(options.cwd, (argv[1] ?? DEFAULT_LAUNCHER).replace(/^~(?=$|\/)/, homedir()));

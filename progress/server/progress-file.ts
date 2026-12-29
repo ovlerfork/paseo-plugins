@@ -57,6 +57,12 @@ export async function readProgress(directory: string, now = new Date()): Promise
   return { configured: true, dashboard: cached.dashboard, panelOpened };
 }
 
+// The events of the run the dashboard shows, which say who wrote what.
+export async function readRun(directory: string): Promise<ProgressEvent[]> {
+  const parsed = await readParsed(directory);
+  return latestRun(parsed?.events ?? []).map(({ event }) => event);
+}
+
 // Appends what `write` builds from the file as it is now. Commands
 // that run at once take turns, so each sees the others' events and no two hand
 // out the same id. `write` may throw to append nothing.

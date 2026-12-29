@@ -25,6 +25,8 @@ Run `show` and continue an open run for this job. A Finished run is closed, so `
 - Give each an `--estimate`, plus `--waits-for` when it can't start before another and `--source` when a spec file or issue describes it.
 - For a job without tickets, add its steps and pass `--item-label Step` to `start`.
 
+If another agent started you, `show` prints only your part of the run: the tickets of your coordinator and the agents below it, or your own when you have no coordinator. A line counts the ones left out. `show --all` prints them, for when you need a ticket outside your part.
+
 Done when `show` lists each of your tickets with an estimate.
 
 ## 2. Work
