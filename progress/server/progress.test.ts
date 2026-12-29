@@ -2625,6 +2625,24 @@ test("restored tickets stay until they are updated, and can be cleared and resto
   }
 });
 
+test("a deliverable recorded after its ticket finished shows until the ticket is updated again", async (t) => {
+  const w = await sharedRun(t);
+  w.at(20);
+  await w.runAs("one", "deliverable", "add", "Second report", "https://example.com/3", "--ticket", "T01");
+  w.at(21);
+  await w.runAs("two", "activity", "add", "Read it", "--ticket", "T01");
+  assert.match((await w.runAs("two", "show")).text, /D3 {2}Second report/);
+  assert.deepEqual(cleanBoard((await w.dashboard()).dashboard), [["T01", "T02", "T03"], ["A3", "A2", "A1"], []]);
+  w.at(22);
+  await w.runAs("one", "ticket", "update", "T01", "--status", "done");
+  assert.deepEqual(ids((await w.dashboard()).dashboard.deliverables), ["D2"]);
+  w.at(23);
+  await w.runAs("one", "deliverable", "add", "Third report", "https://example.com/4", "--ticket", "T04");
+  assert.deepEqual(ids((await w.dashboard()).dashboard.tickets), ["T02", "T03", "T04"]);
+  await w.runAs("one", "deliverable", "remove", "D4");
+  assert.deepEqual(ids((await w.dashboard()).dashboard.tickets), ["T02", "T03"]);
+});
+
 test("a cleared ticket that is removed stays removed", async (t) => {
   const w = await sharedRun(t);
   w.at(20);

@@ -109,9 +109,17 @@ function isRestored(own: ParsedLine[]): boolean {
   return last?.event.type === "ticket.update" && Object.keys(last.event).every((key) => ["v", "ts", "by", "type", "id"].includes(key));
 }
 
+// Whether a deliverable still on the dashboard was recorded after the ticket's
+// last update. Agents often finish a ticket first and add its report next.
+function hasNewDeliverable(own: ParsedLine[], deliverables: Set<string>): boolean {
+  const updated = own.findLastIndex(({ event }) => event.type.startsWith("ticket."));
+  return own.slice(updated + 1).some(({ event }) => event.type === "deliverable.add" && deliverables.has(event.id));
+}
+
 // The lines of the run's finished tickets and of its removed items. None when
 // one agent added every ticket: that list is the record of its own work. An
-// open question, a flagged blocker or a restore keeps its ticket.
+// open question or a flagged blocker keeps its ticket, and a restore or a new
+// deliverable keeps it until it is updated again.
 function linesToClear(
   run: ParsedLine[],
   { current, clearedBefore, newest, now }: { current: boolean; clearedBefore: boolean; newest: Map<number, ProgressEvent>; now: Date },
@@ -127,7 +135,8 @@ function linesToClear(
   ]);
   const lines = linesByTicket(run);
   const finished = dashboard.tickets.filter((ticket) => isSettled(ticket) && !held.has(ticket.id)).map((ticket) => lines.get(ticket.id)!);
-  return [...finished.filter((own) => !isRestored(own)), ...removedLines(run, newest)].flat();
+  const deliverables = new Set(dashboard.deliverables.map(({ id }) => id));
+  return [...finished.filter((own) => !isRestored(own) && !hasNewDeliverable(own, deliverables)), ...removedLines(run, newest)].flat();
 }
 
 export interface Clearing {
