@@ -49,7 +49,7 @@ dir="$(paseo plugin ls progress --json | node -pe 'JSON.parse(require("fs").read
 node "$([ -f "$dir/dist/server/cli.js" ] && echo "$dir/dist/server/cli.js" || echo "$dir/server/cli.ts")" install-launcher [path]
 ```
 
-If `paseo` isn't on your `PATH`, use `/Applications/Paseo.app/Contents/Resources/bin/paseo`. The command doesn't name a plugin folder: each run asks Paseo (`paseo plugin ls`) which copy of the plugin it is running and runs that copy, so it keeps working after updates and `npm run dev` switches. The npm package carries the command as one JavaScript file in `dist/`, built with esbuild when publishing, because Node won't run TypeScript from `node_modules`. That file includes zod (MIT), so installing the plugin downloads no other packages.
+If `paseo` isn't on your `PATH`, use `/Applications/Paseo.app/Contents/Resources/bin/paseo`. The command doesn't name a plugin folder: each run reads the folder Paseo runs the plugin from in Paseo's `config.json` (in `PASEO_HOME`, or `~/.paseo`) and runs that copy, so it keeps working after updates and `npm run dev` switches. When the config doesn't lead to the plugin, it asks Paseo (`paseo plugin ls`), which takes a second or more. A command installed by an earlier version keeps asking until you install it again. The npm package carries the command as one JavaScript file in `dist/`, built with esbuild when publishing, because Node won't run TypeScript from `node_modules`. That file includes zod (MIT), so installing the plugin downloads no other packages.
 
 The command, and **Install skill** in the panel, look for Paseo's own command in this order:
 

@@ -1546,6 +1546,39 @@ test("the launcher asks Paseo from Node's folder, so a command name never resolv
   assert.equal(stdout.trim(), "reported");
 });
 
+test("the launcher reads the plugin's folder from Paseo's config, and follows it when an update moves it", async (t) => {
+  const w = await worktree(t);
+  const work = await mkdtemp(join(tmpdir(), "progress-config-"));
+  t.after(() => rm(work, { recursive: true, force: true }));
+  const target = join(work, "bin", "paseo-progress");
+  await installLauncher(target);
+  const plugin = async (name: string) => {
+    const directory = join(work, name);
+    await mkdir(join(directory, "server"), { recursive: true });
+    await writeFile(join(directory, "server", "cli.ts"), `console.log(${JSON.stringify(name)});\n`);
+    return directory;
+  };
+  const paseo = join(work, "paseo");
+  await writeFile(paseo, standInPaseo(await plugin("asked")), { mode: 0o755 });
+  const configure = (path: string) => writeFile(join(work, "config.json"), JSON.stringify({ plugins: { progress: { path } } }));
+  const env: NodeJS.ProcessEnv = { ...process.env, PASEO_HOME: work, PASEO_BIN: paseo };
+  delete env.PASEO_PROGRESS_PLUGIN_DIR;
+  const ran = async () => (await promisify(execFile)(target, ["show"], { cwd: w.directory, env })).stdout.trim();
+
+  const first = await plugin("first");
+  await configure(first);
+  assert.equal(await ran(), "first");
+  await configure(await plugin("updated"));
+  await rm(first, { recursive: true });
+  assert.equal(await ran(), "updated");
+  await configure(join(work, "gone"));
+  assert.equal(await ran(), "asked");
+  await mkdir(join(w.directory, "planted", "server"), { recursive: true });
+  await writeFile(join(w.directory, "planted", "server", "cli.ts"), `console.log("planted");\n`);
+  await configure("planted");
+  assert.equal(await ran(), "asked", "a relative folder would be one in the agent's own");
+});
+
 test("the launcher is installed only on request, updated when stale, and never replaces another file", async (t) => {
   const home = await mkdtemp(join(tmpdir(), "progress-home-"));
   t.after(() => rm(home, { recursive: true, force: true }));

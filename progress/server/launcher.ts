@@ -16,8 +16,9 @@ export function paseoCommands(env: NodeJS.ProcessEnv = process.env, platform: No
   return [env.PASEO_BIN, env.PASEO_CLI, "paseo", installed].filter((cli): cli is string => Boolean(cli));
 }
 
-// The launcher never names a plugin folder. Each run asks Paseo which copy of
-// the plugin it is running, so updates and `npm run dev` switches keep working.
+// The launcher never names a plugin folder. Each run looks up which copy of
+// the plugin Paseo is running, so updates and `npm run dev` switches keep
+// working.
 export function launcherScript(): string {
   return `#!/usr/bin/env node
 // Written by the ${PLUGIN_ID} Paseo plugin. Runs the progress command from the
@@ -29,8 +30,9 @@ if (major < 22 || (major === 22 && minor < 18)) {
 }
 // Not require: a package.json with "type": "module" above this folder makes Node load it as ESM.
 const { spawnSync } = process.getBuiltinModule("node:child_process");
-const { existsSync } = process.getBuiltinModule("node:fs");
-const { dirname, join } = process.getBuiltinModule("node:path");
+const { existsSync, readFileSync } = process.getBuiltinModule("node:fs");
+const { homedir } = process.getBuiltinModule("node:os");
+const { dirname, isAbsolute, join } = process.getBuiltinModule("node:path");
 
 const windows = process.platform === "win32";
 
@@ -53,8 +55,22 @@ function askPaseo(cli) {
     : spawnSync(cli, ["plugin", "ls", "${PLUGIN_ID}", "--json"], options);
 }
 
-function pluginDirectory() {
-  if (process.env.PASEO_PROGRESS_PLUGIN_DIR) return process.env.PASEO_PROGRESS_PLUGIN_DIR;
+// Paseo's config names the folder it runs each plugin from, and every install,
+// update or switch rewrites it. Reading it takes no time; starting Paseo's
+// command takes a second or more. A relative path is not followed: it would
+// lead into the agent's folder.
+function configuredDirectory() {
+  const home = process.env.PASEO_HOME || join(homedir(), ".paseo");
+  if (!isAbsolute(home)) return undefined;
+  try {
+    const { path } = JSON.parse(readFileSync(join(home, "config.json"), "utf8")).plugins["${PLUGIN_ID}"];
+    return isAbsolute(path) ? path : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+function askedDirectory() {
   for (const cli of paseoCommands()) {
     const result = askPaseo(cli);
     if (result.error || result.status !== 0) continue;
@@ -70,8 +86,13 @@ function pluginDirectory() {
 
 // An npm install puts the plugin under node_modules, where Node won't run
 // TypeScript, so the npm package carries the command compiled to dist/.
-const directory = pluginDirectory();
-const entry = directory && [join(directory, "dist", "server", "cli.js"), join(directory, "server", "cli.ts")].find((path) => existsSync(path));
+function entryIn(directory) {
+  return directory && [join(directory, "dist", "server", "cli.js"), join(directory, "server", "cli.ts")].find((path) => existsSync(path));
+}
+
+// Paseo's command is asked when the config doesn't lead to the plugin.
+const chosen = process.env.PASEO_PROGRESS_PLUGIN_DIR;
+const entry = chosen ? entryIn(chosen) : entryIn(configuredDirectory()) || entryIn(askedDirectory());
 if (!entry) {
   console.error("The ${PLUGIN_ID} plugin is not installed in Paseo, or Paseo is not reachable. Check with: paseo plugin ls");
   process.exit(1);
