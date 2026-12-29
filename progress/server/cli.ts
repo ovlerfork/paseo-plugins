@@ -293,9 +293,9 @@ const commands: Record<string, Command> = {
     },
   },
   "question ask": {
-    usage: `question ask "<short title>" "<question>" [--option "A=<label> | <consequence>" ...] --recommend <letter or word> [--big "<why, in a few plain words>"] [--background <text>] [--file <path or http(s) URL>[=<label>] ...] [--raised-by <text>] [--ticket <id>]`,
+    usage: `question ask "<short title>" "<question>" [--option "A=<label> | <consequence>" ...] --recommend <letter or word> [--big "<why, in a few plain words>"] [--background <text>] [--file <path or http(s) URL>[=<label>] ...] [--raised-by <text>] [--ticket <id>] [--new]`,
     summary:
-      "Ask the user a question. Prints its reference (Q1, Q2, ...) and what to do until the answer, which depends on the question mode the user picks in Paseo's Settings: Stop (stop all work until an answer), Work around (build nothing the question affects, work on the rest), or Keep building (build your recommendation now, change course if the user picks another). --recommend is the option you would pick. Add --big with the reason when the question is big; it only changes what you do in Keep building, where a big question holds like Work around. A question is big when one of these holds, and only then: (1) building your recommendation before the answer would mean something leaves this computer: pushing, publishing, deploying, changing live data, sending messages, spending money; (2) the answer sets something people or programs outside this repo will rely on: a saved data format, a database schema, a public API, command or setting name, or removing or renaming something people already use; (3) most of the tickets or steps still ahead would be built on the answer. Every other question is small, large code changes included. When you can't name the test it meets, it's small. Name the test in the --big reason.",
+      "Ask the user a question. When the project has answered or open questions, it first prints them and asks nothing; if none of them settles yours, run it again with --new. Prints its reference (Q1, Q2, ...) and what to do until the answer, which depends on the question mode the user picks in Paseo's Settings: Stop (stop all work until an answer), Work around (build nothing the question affects, work on the rest), or Keep building (build your recommendation now, change course if the user picks another). --recommend is the option you would pick. Add --big with the reason when the question is big; it only changes what you do in Keep building, where a big question holds like Work around. A question is big when one of these holds, and only then: (1) building your recommendation before the answer would mean something leaves this computer: pushing, publishing, deploying, changing live data, sending messages, spending money; (2) the answer sets something people or programs outside this repo will rely on: a saved data format, a database schema, a public API, command or setting name, or removing or renaming something people already use; (3) most of the tickets or steps still ahead would be built on the answer. Every other question is small, large code changes included. When you can't name the test it meets, it's small. Name the test in the --big reason.",
     options: {
       option: { type: "string", multiple: true },
       recommend: { type: "string" },
@@ -303,6 +303,7 @@ const commands: Record<string, Command> = {
       background: { type: "string" },
       file: { type: "string", multiple: true },
       "raised-by": { type: "string" },
+      new: { type: "boolean" },
       ticket: { type: "string" },
     },
     run({ positionals, values, state, cwd, root, mode, agentId }) {
@@ -651,7 +652,13 @@ export async function runCli(argv: string[], options: CliOptions): Promise<numbe
     const root = elsewhere?.root ?? here;
     const store = elsewhere ?? findStore(root);
     const mode = await readQuestionMode();
-    let asked: string | undefined;
+    if (command === commands["question ask"] && !parsed.values.new) {
+      const before = await askedBefore(root, store.directory, options.agentId);
+      if (before) {
+        out(`Not asked yet.\n${before}\nIf none of them settles it, ask again with --new.`);
+        return 1;
+      }
+    }
     const message = await appendProgress(
       store.directory,
       now,
@@ -662,9 +669,7 @@ export async function runCli(argv: string[], options: CliOptions): Promise<numbe
         }
         const { positionals, values } = parsed;
         const { event, message: summary } = command.run({ positionals, values, state, cwd: options.cwd, root, mode, agentId: options.agentId });
-        const events = [event].flat().map((draft) => ({ ...draft, by: options.agentId }));
-        if (events[0]?.type === "question.ask") asked = events[0].id;
-        return { event: events, result: summary };
+        return { event: [event].flat().map((draft) => ({ ...draft, by: options.agentId })), result: summary };
       },
       (text) => saveRunCopy(root, text),
     );
@@ -678,13 +683,7 @@ export async function runCli(argv: string[], options: CliOptions): Promise<numbe
     } catch (error) {
       notCleared = `\nCould not clear finished work: ${(error as Error).message}`;
     }
-    // The question is recorded, so a list that can't be read doesn't fail the command.
-    const before = asked
-      ? await askedBefore(root, store.directory, asked, options.agentId).catch(
-          (error: Error) => `Could not list the project's other questions: ${error.message}`,
-        )
-      : "";
-    out([message, before].filter(Boolean).join("\n") + notCleared);
+    out(message + notCleared);
     return 0;
   } catch (error) {
     if (error instanceof UsageError || error instanceof InvalidEvent) {

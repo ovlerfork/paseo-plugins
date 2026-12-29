@@ -56,7 +56,7 @@ export async function run(cwd: string, agentId: string | undefined, ...argv: str
   return { code, text: lines.join("\n") };
 }
 
-export const ASK = ["question", "ask", "Colour", "Which colour?", "--option", "A=Blue", "--option", "B=Green | Calmer", "--recommend", "A"];
+export const ASK = ["question", "ask", "Colour", "Which colour?", "--option", "A=Blue", "--option", "B=Green | Calmer", "--recommend", "A", "--new"];
 
 export async function until(done: () => boolean | Promise<boolean>) {
   for (let i = 0; i < 200; i++) {

@@ -118,7 +118,7 @@ test("the rest of the board stays out of a part, and what the part wrote stays i
   await b.run("other", ["question", "ask", "Theirs", "Their question?", "--recommend", "yes", "--ticket", "T04"]);
   await b.run("other", ["ticker", "set", "Their ticker"]);
   await b.run("one", ["activity", "add", "Our note"]);
-  await b.run("coord", ["question", "ask", "Ours", "Our question?", "--recommend", "yes"]);
+  await b.run("coord", ["question", "ask", "Ours", "Our question?", "--recommend", "yes", "--new"]);
 
   const text = await b.run("two", ["show"]);
   assert.doesNotMatch(text, /Their|Elsewhere/);

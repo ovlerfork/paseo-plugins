@@ -88,7 +88,7 @@ Progress records the answer before it sends it. If it can't be delivered, the qu
 
 An answer you give in chat works too: the agent records it with `question answer`.
 
-Agents ask once. `question ask` shows the agent what you have answered in the same project, in every worktree and earlier run, so it can withdraw a question that is settled. It also lists the project's open questions. An agent with the same question runs `question follow <reference>` instead, and gets the answer as well. `paseo-progress question waiting` prints the ids of all agents that wait for an answer, for scripts.
+Agents ask once. Before a question reaches you, `question ask` shows the agent what you have answered in the same project, in every worktree and earlier run, and the project's open questions. Only when none of them settles it does the agent ask, with `--new`. An agent with the same question runs `question follow <reference>` instead, and gets the answer as well. `paseo-progress question waiting` prints the ids of all agents that wait for an answer, for scripts.
 
 ## Language
 
@@ -209,6 +209,11 @@ The progress file, `progress.jsonl`, holds one JSON event per line, each with a 
 - Stale warnings and overdue times use the daemon host's clock.
 
 ## Changelog
+
+### 1.18.0
+
+- [Improved] **Settled questions no longer reach you.** An agent sees your earlier answers in the project before its question is asked, not after.
+- [Fixed] **An answer arrives once.** A busy agent could get it twice when Paseo couldn't say whether the first try had arrived.
 
 ### 1.17.0
 

@@ -72,7 +72,19 @@ function messageIdFor(directory: string, question: Question, target: string): st
 // from then on.
 const UNSURE = /Active turn changed|agent_request_outcome_unknown|agent_request_key_conflict/;
 
-async function send(paseo: Paseo, target: string, text: string, messageId: string): Promise<string> {
+// Looks back through all the agent has done since the answer was given.
+async function hasArrived(paseo: Paseo, target: string, messageId: string, answeredAt: string): Promise<boolean> {
+  const { timeline } = paseo.agents.ref(target);
+  let page = await timeline.refetch({ direction: "tail", limit: 200 });
+  while (true) {
+    if (page.entries.some(({ item }) => item.type === "user_message" && [item.messageId, item.clientMessageId].includes(messageId))) return true;
+    const older = page.entries.some(({ timestamp }) => Date.parse(timestamp) < Date.parse(answeredAt));
+    if (older || !page.hasOlder || !page.startCursor) return false;
+    page = await timeline.refetch({ direction: "before", cursor: page.startCursor, limit: 200 });
+  }
+}
+
+async function send(paseo: Paseo, target: string, text: string, messageId: string, answeredAt: string): Promise<string> {
   const agent = paseo.agents.ref(target);
   try {
     // "steer" joins a running turn, which goes on. An idle agent starts one, an archived one is opened.
@@ -80,9 +92,7 @@ async function send(paseo: Paseo, target: string, text: string, messageId: strin
     return messageId;
   } catch (error) {
     if (!UNSURE.test(String(error))) throw error;
-    const { entries } = await agent.timeline.refetch({ direction: "tail", limit: 200 });
-    const arrived = entries.some(({ item }) => item.type === "user_message" && [item.messageId, item.clientMessageId].includes(messageId));
-    return arrived ? messageId : send(paseo, target, text, `progress-${hash(messageId)}`);
+    return (await hasArrived(paseo, target, messageId, answeredAt)) ? messageId : send(paseo, target, text, `progress-${hash(messageId)}`, answeredAt);
   }
 }
 
@@ -101,7 +111,8 @@ async function deliverTo(paseo: Paseo, directory: string, question: Question, re
     sendingTo.add(target);
     try {
       const messageId =
-        same?.messageId ?? (await send(paseo, target, messageFor(question, recipient, receiver.agent), messageIdFor(directory, question, target)));
+        same?.messageId ??
+        (await send(paseo, target, messageFor(question, recipient, receiver.agent), messageIdFor(directory, question, target), question.answer!.at));
       delivery = { recipient, target, messageId, state: "sent" };
     } finally {
       sendingTo.delete(target);

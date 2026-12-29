@@ -22,7 +22,14 @@ function fakePaseo() {
           sent.push({ to, text, ...options });
         },
         timeline: {
-          refetch: async () => ({ entries: state.arrived.map((clientMessageId) => ({ item: { type: "user_message", text: "", clientMessageId } })) }),
+          // What arrived is on the page before the last one.
+          refetch: async ({ cursor }: { cursor?: string }) => ({
+            entries: cursor
+              ? state.arrived.map((clientMessageId) => ({ timestamp: new Date().toISOString(), item: { type: "user_message", text: "", clientMessageId } }))
+              : [{ timestamp: new Date(Date.now() + 1000).toISOString(), item: { type: "assistant_message", text: "Working" } }],
+            hasOlder: !cursor,
+            startCursor: cursor ? null : "older",
+          }),
         },
       }),
     },
@@ -227,7 +234,9 @@ test("asking lists what the user answered in this project, removed worktrees and
   assert.deepEqual((await readProgress(findStore(busy).directory)).dashboard.questions.answered, [], "cleared with its ticket");
 
   await run(shop, "two", "start", "Shop");
-  const { text } = await run(shop, "two", ...ASK);
+  const { code, text } = await run(shop, "two", ...ASK.slice(0, -1));
+  assert.equal(code, 1);
+  assert.deepEqual(await readQuestions(findStore(shop).directory), [], "a question that may be settled is not asked");
   const busyBoard = basename(findStore(busy).directory);
   const lines = text.split("\n");
   assert.ok(
@@ -239,7 +248,7 @@ test("asking lists what the user answered in this project, removed worktrees and
     text,
   );
   assert.ok(lines.includes(`  ${busyBoard}/Q2 Brush: Which colour?`), text);
-  assert.ok(!lines.some((line) => line.startsWith("  Q1")), "not the one just asked");
+  assert.equal((await run(shop, "two", ...ASK)).code, 0, "--new asks it");
 
   assert.match((await run(shop, "two", "question", "follow", `${busyBoard}/Q2`)).text, /Progress sends you the answer/);
   assert.deepEqual((await readQuestions(findStore(busy).directory)).at(-1)!.followers, ["two"]);

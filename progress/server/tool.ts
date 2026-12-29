@@ -29,12 +29,14 @@ async function run(args: string[], { agent }: AgentToolContext): Promise<AgentTo
   return { text: lines.join("\n"), isError: code !== 0 };
 }
 
-type Flags = Record<string, string | number | string[] | undefined>;
+type Flags = Record<string, string | number | true | string[] | undefined>;
 
 // Flags go as --name=value so a value starting with "-" stays a value, and the
 // positionals follow "--" so a title starting with "-" isn't read as a flag.
 function commandArgs(command: string, positionals: string[], flags: Flags = {}): string[] {
-  const options = Object.entries(flags).flatMap(([name, value]) => (value === undefined ? [] : [value].flat().map((entry) => `--${name}=${entry}`)));
+  const options = Object.entries(flags).flatMap(([name, value]) =>
+    value === undefined ? [] : [value].flat().map((entry) => (entry === true ? `--${name}` : `--${name}=${entry}`)),
+  );
   return [...command.split(" "), ...options, "--", ...positionals];
 }
 
@@ -146,8 +148,9 @@ const tools: Record<ProgressToolName, Tool> = {
           )
           .optional(),
         ticket: ticketId("The ticket it's about").optional(),
+        new: z.boolean().optional().describe("True once you have read the project's other questions and none settles yours"),
       }),
-      ({ title, question, options, recommend, big, background, files, ticket }) =>
+      ({ title, question, options, recommend, big, background, files, ticket, new: isNew }) =>
         commandArgs("question ask", [title, question], {
           option: options.map(({ letter, label, consequence }) => `${letter}=${label} | ${consequence}`),
           recommend,
@@ -155,6 +158,7 @@ const tools: Record<ProgressToolName, Tool> = {
           background,
           file: files?.map(({ target, label }) => (label ? `${target}=${label}` : target)),
           ticket,
+          new: isNew || undefined,
         }),
     ),
     ANSWER_NOTE,

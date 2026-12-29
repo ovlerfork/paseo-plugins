@@ -11,9 +11,10 @@ export async function boardOf(ref: string): Promise<{ root: string; directory: s
   return (await listBoards()).find((board) => basename(board.directory) === ref.split("/")[0]);
 }
 
-// What `question ask` prints below a new question: what the user has answered
-// in this project, and what other agents have open there.
-export async function askedBefore(root: string, directory: string, id: string, agentId: string | undefined): Promise<string> {
+// What the user has answered in this project, and what other agents have open
+// there. `question ask` prints it before it asks, so that a settled question
+// never reaches the user. Empty when there is nothing.
+export async function askedBefore(root: string, directory: string, agentId: string | undefined): Promise<string> {
   const settled: string[] = [];
   const open: string[] = [];
   for (const folder of await projectFolders(root)) {
@@ -27,14 +28,9 @@ export async function askedBefore(root: string, directory: string, id: string, a
     }
   }
   return [
-    ...(settled.length
-      ? [`The user has answered these in this project. If one settles ${id}, withdraw it with "question remove ${id}" and go by that answer.`, ...settled]
-      : []),
+    ...(settled.length ? ["The user has answered these in this project. If one settles your question, go by that answer.", ...settled] : []),
     ...(open.length
-      ? [
-          `These are open in this project. If one is the same question, withdraw ${id} and run "question follow <reference>", and its answer comes to you too.`,
-          ...open,
-        ]
+      ? ['These are open in this project. If one is the same question, run "question follow <reference>", and its answer comes to you too.', ...open]
       : []),
   ].join("\n");
 }
