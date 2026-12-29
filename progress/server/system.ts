@@ -19,7 +19,7 @@ import { promisify } from "node:util";
 
 export const LAUNCH_FOLDER = dirname(process.execPath);
 
-export type RunOptions = { cwd?: string; timeout?: number; maxBuffer?: number };
+export type RunOptions = { cwd?: string; timeout?: number };
 
 export function runProgram(program: string, args: readonly string[], { cwd = LAUNCH_FOLDER, ...options }: RunOptions = {}) {
   return promisify(execFile)(program, args, { ...options, cwd, encoding: "utf8" });

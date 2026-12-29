@@ -22,7 +22,7 @@ import { clearRemovedWorktrees, findStore, historyFolder, saveRunCopy } from "./
 import { readQuestionMode } from "./question-mode.ts";
 import { dashboardText } from "../shared/show.ts";
 import { dashboardPart } from "../shared/part.ts";
-import { listAgents, partOf, type AgentRecord } from "./agents.ts";
+import { partOf } from "./agents.ts";
 import { formatMinutes } from "../shared/format.ts";
 import { imageMimeType } from "../shared/attachments.ts";
 import { homedir } from "node:os";
@@ -34,8 +34,6 @@ export interface CliOptions {
   // The Paseo agent running the command, recorded on each event it writes.
   agentId?: string;
   agentCwd?: string;
-  // Paseo's agents, to tell which tickets `show` is about for `agentId`.
-  listAgents?: () => Promise<AgentRecord[]>;
 }
 
 class UsageError extends Error {}
@@ -541,14 +539,18 @@ const INSTALL_SUMMARY =
   "Write the paseo-progress launcher (default ~/.local/bin/paseo-progress). It runs this command from whichever copy of the plugin Paseo is running.";
 const DEFAULT_LAUNCHER = "~/.local/bin/paseo-progress";
 
-// Null is the whole board: a shell, or a list of agents Paseo can't give.
-async function partFor({ agentId, listAgents: list = listAgents }: CliOptions): Promise<Set<string> | null> {
-  if (!agentId) return null;
+// `dashboard` cut to the part `agentId` reads. All of it when Paseo's record of
+// the agents can't be read.
+async function cutToPart(dashboard: Dashboard, directory: string, agentId: string): Promise<{ dashboard: Dashboard; leftOut: number }> {
+  const events = await readRun(directory);
+  let part: Set<string> | null = null;
   try {
-    return partOf(agentId, await list());
-  } catch {
-    return null;
-  }
+    part = partOf(
+      agentId,
+      events.flatMap((event) => event.by ?? []),
+    );
+  } catch {}
+  return part ? dashboardPart(dashboard, events, part) : { dashboard, leftOut: 0 };
 }
 
 async function show(options: CliOptions, all: boolean, now: Date): Promise<string> {
@@ -556,8 +558,7 @@ async function show(options: CliOptions, all: boolean, now: Date): Promise<strin
   const store = await findStore(root);
   let { dashboard } = await readProgress(store.directory, now);
   let leftOut = 0;
-  const part = all ? null : await partFor(options);
-  if (part) ({ dashboard, leftOut } = dashboardPart(dashboard, await readRun(store.directory), part));
+  if (options.agentId && !all) ({ dashboard, leftOut } = await cutToPart(dashboard, store.directory, options.agentId));
   return `Worktree: ${root}\n${modeLine(await readQuestionMode())}\n\n${dashboardText(dashboard, now.getTime(), leftOut)}`;
 }
 

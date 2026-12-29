@@ -1,10 +1,10 @@
 // `show` for agents: each reads its coordinator's part of a board that many share.
 import assert from "node:assert/strict";
-import { mkdtemp, realpath, rm, writeFile } from "node:fs/promises";
+import { mkdtemp, realpath, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test, type TestContext } from "node:test";
-import { listAgents, partOf, type AgentRecord } from "./agents.ts";
+import { partOf } from "./agents.ts";
 import { runCli } from "./cli.ts";
 
 // Working files live under the home folder, so each test run gets its own.
@@ -12,10 +12,22 @@ const HOME = await realpath(await mkdtemp(join(tmpdir(), "progress-home-")));
 process.env.HOME = HOME;
 test.after(() => rm(HOME, { recursive: true, force: true }));
 
-const agent = (id: string, parent?: string, role?: string): AgentRecord => ({
+// Paseo's record of its agents, as far as Progress reads it.
+const { DatabaseSync } = process.getBuiltinModule("node:sqlite") as {
+  DatabaseSync: new (path: string) => { exec(sql: string): void; prepare(sql: string): { run(...values: string[]): void }; close(): void };
+};
+process.env.PASEO_HOME = HOME;
+const agent = (id: string, parent?: string, role?: string) => ({
   id,
   labels: { ...(parent ? { "paseo.parent-agent-id": parent } : {}), ...(role ? { role } : {}) },
 });
+function record(...agents: ReturnType<typeof agent>[]) {
+  const database = new DatabaseSync(join(HOME, "paseo.db"));
+  database.exec("CREATE TABLE IF NOT EXISTS agents (id TEXT PRIMARY KEY, record_json TEXT NOT NULL)");
+  const insert = database.prepare("INSERT OR REPLACE INTO agents (id, record_json) VALUES (?, ?)");
+  for (const { id, labels } of agents) insert.run(id, JSON.stringify({ id, labels }));
+  database.close();
+}
 
 // The user's session starts two coordinators and a lone worker.
 const AGENTS = [
@@ -31,13 +43,14 @@ const AGENTS = [
   agent("orphan", "gone", "worker"),
   agent("orphan-child", "orphan", "reviewer"),
 ];
+record(...AGENTS);
 
 async function board(t: TestContext) {
   const directory = await mkdtemp(join(tmpdir(), "progress-"));
   t.after(() => rm(directory, { recursive: true, force: true }));
-  const run = async (agentId: string | undefined, argv: string[], list: () => Promise<AgentRecord[]> = async () => AGENTS) => {
+  const run = async (agentId: string | undefined, argv: string[]) => {
     const output: string[] = [];
-    assert.equal(await runCli(argv, { cwd: directory, agentId, listAgents: list, out: (line) => output.push(line) }), 0, output.join("\n"));
+    assert.equal(await runCli(argv, { cwd: directory, agentId, out: (line) => output.push(line) }), 0, output.join("\n"));
     return output.join("\n");
   };
   const add = (by: string, title: string, ...more: string[]) => run(by, ["ticket", "add", title, "--estimate", "30", ...more]);
@@ -84,12 +97,14 @@ test("the user's session, a shell, and an agent whose parent is unknown read the
     assert.deepEqual(await b.tickets(id), ALL, String(id));
     assert.doesNotMatch(await b.run(id, ["show"]), /left out/);
   }
-  const unreachable = async (): Promise<AgentRecord[]> => {
-    throw new Error("Paseo is down");
-  };
-  assert.match(await b.run("one", ["show"], unreachable), /T04 /);
   // A loop of parents has no top to stop at.
-  assert.equal(partOf("a", [agent("a", "b"), agent("b", "a")]), null);
+  record(agent("a", "b"), agent("b", "a"));
+  assert.equal(partOf("a", []), null);
+  t.after(() => {
+    process.env.PASEO_HOME = HOME;
+  });
+  process.env.PASEO_HOME = join(HOME, "no-paseo-here");
+  assert.deepEqual(await b.tickets("one"), ALL, "Paseo's record can't be read");
 });
 
 test("the rest of the board stays out of a part, and what the part wrote stays in", async (t) => {
@@ -110,22 +125,8 @@ test("the rest of the board stays out of a part, and what the part wrote stays i
   // The run's title stays first: `dispatch` reads it there.
   assert.equal(text.split("\n\n")[1].split("\n")[0], "Shared run");
 
-  const nobody = await b.run("fresh", ["show"], async () => [...AGENTS, agent("fresh", "user")]);
+  record(agent("fresh", "user"));
+  const nobody = await b.run("fresh", ["show"]);
   assert.match(nobody, /Shared run/);
   assert.match(nobody, /^5 other tickets are left out/m);
-});
-
-test("Paseo's list of agents is read whole, however long", { skip: process.platform === "win32" }, async (t) => {
-  const directory = await mkdtemp(join(tmpdir(), "progress-paseo-"));
-  t.after(() => rm(directory, { recursive: true, force: true }));
-  const agents = Array.from({ length: 4000 }, (_, index) => agent(`agent-${index}`, "a-parent-with-a-long-enough-id".repeat(10)));
-  await writeFile(join(directory, "agents.json"), JSON.stringify(agents));
-  await writeFile(join(directory, "paseo"), `#!/bin/sh\nexec cat '${join(directory, "agents.json")}'\n`, { mode: 0o755 });
-  const before = process.env.PASEO_BIN;
-  process.env.PASEO_BIN = join(directory, "paseo");
-  t.after(() => {
-    if (before === undefined) delete process.env.PASEO_BIN;
-    else process.env.PASEO_BIN = before;
-  });
-  assert.equal((await listAgents()).length, 4000);
 });

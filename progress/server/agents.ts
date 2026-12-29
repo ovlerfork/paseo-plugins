@@ -1,64 +1,79 @@
-// Who an agent's `show` is about, read from Paseo's list of agents: each
-// carries its role and the agent that started it in its labels.
-import { paseoCommands } from "./launcher.ts";
-import { runCommandLine, runProgram } from "./system.ts";
-
-export interface AgentRecord {
-  id: string;
-  labels?: Record<string, string>;
-}
+// Who an agent's `show` is about, read from Paseo's own record of each agent:
+// its labels carry its role and the agent that started it.
+import { homedir } from "node:os";
+import { join } from "node:path";
 
 const PARENT_LABEL = "paseo.parent-agent-id";
-// Archived agents stay listed, so the list is long: about 700 bytes each.
-const LIST = ["ls", "--all", "--global", "--json"];
+type Labels = Record<string, string>;
 
-export async function listAgents(): Promise<AgentRecord[]> {
-  let failure: unknown = new Error("No Paseo command.");
-  for (const cli of paseoCommands()) {
-    try {
-      const options = { maxBuffer: Infinity };
-      const { stdout } =
-        process.platform === "win32" ? await runCommandLine(`"${cli}" ${LIST.join(" ")}`, options) : await runProgram(cli, LIST, options);
-      return JSON.parse(stdout) as AgentRecord[];
-    } catch (error) {
-      failure = error;
-    }
-  }
-  throw failure;
+// What Progress uses of node:sqlite, which the Node types here don't include.
+interface Sqlite {
+  DatabaseSync: new (
+    path: string,
+    options: { readOnly: boolean },
+  ) => {
+    prepare(sql: string): { get(id: string): { labels: string | null } | undefined };
+    close(): void;
+  };
 }
 
-// The agents whose tickets `self` reads, or null for the whole board. That is
-// the nearest coordinator, `self` included, and everyone below it. With no
-// coordinator, it is the agent the user's own session started, on the way up
-// from `self`, and everyone below it. The user's own sessions, which no agent
-// started, read everything, and so does an agent whose parent can't be found.
-export function partOf(self: string, agents: AgentRecord[]): Set<string> | null {
-  const byId = new Map(agents.map((agent) => [agent.id, agent]));
-  const parentOf = (agent: AgentRecord) => agent.labels?.[PARENT_LABEL];
-  const isCoordinator = (agent: AgentRecord) => agent.labels?.role === "coordinator";
-  let top = byId.get(self);
-  if (!top) return null;
+// The agents among `writers` whose tickets `self` reads, or null for the whole
+// board. They are the nearest coordinator, `self` included, and everyone below
+// it. With no coordinator, they are the agent the user's own session started,
+// on the way up from `self`, and everyone below it. The user's own sessions,
+// which no agent started, read everything, and so does an agent whose parent
+// can't be found.
+//
+// Paseo keeps every agent it ever had in paseo.db (0.23.0 on), thousands of
+// them, so only the agents on the way up are read, each by its id.
+export function partOf(self: string, writers: Iterable<string>): Set<string> | null {
+  // Loaded here: a shell never needs it, and Node 22 warns when it loads.
+  const { DatabaseSync } = process.getBuiltinModule("node:sqlite") as Sqlite;
+  const database = new DatabaseSync(join(process.env.PASEO_HOME || join(homedir(), ".paseo"), "paseo.db"), { readOnly: true });
+  try {
+    const query = database.prepare("SELECT json_extract(record_json, '$.labels') AS labels FROM agents WHERE id = ?");
+    const read = new Map<string, Labels | null>();
+    // Null for an agent Paseo doesn't list.
+    const labelsOf = (id: string): Labels | null => {
+      let labels = read.get(id);
+      if (labels === undefined) {
+        const row = query.get(id);
+        labels = row ? (JSON.parse(row.labels ?? "{}") as Labels) : null;
+        read.set(id, labels);
+      }
+      return labels;
+    };
+    const top = topOf(self, labelsOf);
+    return top === null ? null : new Set([...writers].filter((writer) => isBelow(writer, top, labelsOf)));
+  } finally {
+    database.close();
+  }
+}
+
+// The agent whose part `self` reads, or null for the whole board.
+function topOf(self: string, labelsOf: (id: string) => Labels | null): string | null {
+  let top = self;
+  let labels = labelsOf(self);
   const passed = new Set<string>();
-  while (!isCoordinator(top)) {
-    const parentId = parentOf(top);
+  while (labels && labels.role !== "coordinator") {
+    const parent = labels[PARENT_LABEL];
     // Only `self` can have no parent here: the walk stops below such an agent.
-    if (!parentId) return null;
-    const parent = byId.get(parentId);
-    if (!parent || passed.has(parent.id)) return null;
-    if (!parentOf(parent) && !isCoordinator(parent)) break;
-    passed.add(top.id);
+    if (!parent || passed.has(parent)) return null;
+    const above = labelsOf(parent);
+    if (above && !above[PARENT_LABEL] && above.role !== "coordinator") return top;
+    passed.add(top);
     top = parent;
+    labels = above;
   }
-  const children = new Map<string, string[]>();
-  for (const agent of agents) {
-    const parentId = parentOf(agent);
-    if (!parentId) continue;
-    const siblings = children.get(parentId);
-    if (siblings) siblings.push(agent.id);
-    else children.set(parentId, [agent.id]);
+  return labels ? top : null;
+}
+
+// Whether `id` is `top` or an agent below it.
+function isBelow(id: string, top: string, labelsOf: (id: string) => Labels | null): boolean {
+  const passed = new Set<string>();
+  for (let next: string | undefined = id; next && !passed.has(next); next = labelsOf(next)?.[PARENT_LABEL]) {
+    if (next === top) return true;
+    passed.add(next);
   }
-  const part = new Set([top.id]);
-  // A set's iterator also visits what is added to it on the way.
-  for (const id of part) for (const child of children.get(id) ?? []) part.add(child);
-  return part;
+  return false;
 }
