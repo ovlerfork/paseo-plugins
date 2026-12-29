@@ -112,7 +112,7 @@ test("an answer goes to the agent that asked and to each follower, and joins a r
       ["third", "steer"],
     ],
   );
-  assert.match(sent[0].text, /^The user answered Q1 \(Colour\): B: Green\nBuild it now\./);
+  assert.match(sent[0].text, /^The user answered Q1 \(Colour\)\.\nB: Green\nBuild it now\./);
   assert.match(sent[1].text, /You follow this question: Which colour\?/);
   await handleSendAnswerAgain({ directory: shop, id: "Q1" }, { paseo });
   assert.equal(sent.length, 3, "what arrived is not sent again");
@@ -130,13 +130,13 @@ test("an agent that builds ahead is told to undo it, and that the user changed t
     await handleAnswerQuestion({ directory: shop, id, choice, text }, { paseo });
     return sent.at(-1)!.text;
   };
-  assert.match(await answer("Q1", "A", "Blue"), /: A: Blue\nCarry on with it\./);
-  assert.match(await answer("Q2", "B", "Green"), /: B: Green\nUndo the work built on your recommendation and build B before/);
+  assert.match(await answer("Q1", "A", "Blue"), /\nA: Blue\nCarry on with it\./);
+  assert.match(await answer("Q2", "B", "Green"), /\nB: Green\nUndo the work built on your recommendation and build B before/);
   assert.match(
     await answer("Q3", "A", "Blue, but darker"),
-    /The user picked A \(Blue\) and changed its text\. Go by the changed text: Blue, but darker\nUndo the work built on your recommendation and build this answer/,
+    /\nA \(Blue\), but the user changed its text\. Go by the changed text: Blue, but darker\nUndo the work built on your recommendation and build this answer/,
   );
-  assert.match(await answer("Q4", undefined, "No colour at all"), /: No colour at all \(the user's own answer, none of the options\)\nUndo/);
+  assert.match(await answer("Q4", undefined, "No colour at all"), /\nThe user's own answer, none of the options: No colour at all\nUndo/);
   const answers = (await readProgress(findStore(shop).directory)).dashboard.questions.answered.map(({ id, answer: given }) => [
     id,
     given!.choice,
@@ -250,7 +250,7 @@ test("at start the plugin sends what was recorded before a stop, an earlier run'
   assert.match(text, /Progress sends the answer to the other agent that waits for it\./);
   await until(() => sent.length === 3);
   assert.equal(sent[2].to, "other", "the agent that recorded it has it already");
-  assert.match(sent[2].text, /: B: Green\nThe user's words: green please/);
+  assert.match(sent[2].text, /\nB: Green\nThe user's words: green please/);
   await run(shop, "asker", "start", "Next");
   assert.deepEqual((await readProgress(directory)).dashboard.issues, []);
 });

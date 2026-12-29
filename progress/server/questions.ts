@@ -42,7 +42,7 @@ function nameOf(agent: AgentRecord): string {
 }
 
 function messageFor(question: Question, recipient: string, receiver: AgentRecord): string {
-  const lines = [`The user answered ${question.id} (${question.title}): ${answerInWords(question)}`];
+  const lines = [`The user answered ${question.id} (${question.title}).`, answerInWords(question)];
   if (receiver.id !== recipient) {
     const asker = readAgents([recipient]).get(recipient);
     lines.push(
@@ -50,7 +50,7 @@ function messageFor(question: Question, recipient: string, receiver: AgentRecord
     );
   } else if (recipient === question.askerId) lines.push(afterAnswer(question, question.answer!));
   else lines.push(`You follow this question: ${question.question}\nIf you built on another answer, undo that work first.`);
-  return [...lines, "Progress has the answer on record, so there is nothing to record or repeat."].join("\n");
+  return [...lines, "Progress has this answer already, so don't run question answer for it."].join("\n");
 }
 
 const hash = (value: string) => createHash("sha256").update(value).digest("hex").slice(0, 32);

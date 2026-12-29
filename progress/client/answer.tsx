@@ -129,12 +129,11 @@ export function AnswerForm({ onAnswered, ...props }: Props & { onAnswered?(): vo
           {option && text.trim() !== option.label ? (
             <Text style={{ color: colors.foreground, fontSize: 12, lineHeight: 17 }}>{m.optionChanged(option.letter)}</Text>
           ) : null}
-          {addressees?.map((entry) => (
-            <Text key={entry.agentId} style={{ color: colors.foregroundMuted, fontSize: 12, lineHeight: 17 }}>
-              {goesTo(m, entry)}
+          {addressees ? (
+            <Text style={{ color: colors.foregroundMuted, fontSize: 12, lineHeight: 17 }}>
+              {addressees.length ? whoGetsIt(m, addressees).join("\n") : m.nobodyWaits}
             </Text>
-          ))}
-          {addressees && !addressees.length ? <Text style={{ color: colors.foregroundMuted, fontSize: 12, lineHeight: 17 }}>{m.nobodyWaits}</Text> : null}
+          ) : null}
         </View>
         <PressScale
           accessibilityRole="button"
@@ -150,10 +149,18 @@ export function AnswerForm({ onAnswered, ...props }: Props & { onAnswered?(): vo
   );
 }
 
-function goesTo(m: ProgressMessages, { receiver, reopens, ...waiting }: Addressee): string {
-  if (!receiver) return m.agentGone(nameOf(m, waiting));
-  if (receiver.id !== waiting.agentId) return m.goesToOther(nameOf(m, waiting), nameOf(m, receiver));
-  return reopens ? m.goesToClosed(nameOf(m, receiver)) : m.goesTo(nameOf(m, receiver));
+// One line for the agents that get it themselves, and one for each where something else happens.
+function whoGetsIt(m: ProgressMessages, addressees: Addressee[]): string[] {
+  const plain: string[] = [];
+  const other: string[] = [];
+  for (const { receiver, reopens, ...waiting } of addressees) {
+    const name = nameOf(m, waiting);
+    if (!receiver) other.push(m.agentGone(name));
+    else if (receiver.id !== waiting.agentId) other.push(m.goesToOther(name, nameOf(m, receiver)));
+    else if (reopens) other.push(m.goesToClosed(name));
+    else plain.push(name);
+  }
+  return [...(plain.length ? [m.goesTo(plain.join(m.listSeparator))] : []), ...other];
 }
 
 function Choice({

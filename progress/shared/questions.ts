@@ -153,7 +153,7 @@ export function afterAnswer(question: Pick<Question, "recommended" | "state">, a
 export function answerInWords(question: Question): string {
   const { choice, words, edited } = question.answer!;
   const option = chosenOption(question);
-  if (option && edited) return `The user picked ${choice} (${option.label}) and changed its text. Go by the changed text: ${words}`;
-  const own = !option && question.options.length ? " (the user's own answer, none of the options)" : "";
-  return `${choice}${option ? `: ${option.label}` : own}${words ? `\nThe user's words: ${words}` : ""}`;
+  if (option && edited) return `${choice} (${option.label}), but the user changed its text. Go by the changed text: ${words}`;
+  const own = !option && question.options.length ? "The user's own answer, none of the options: " : "";
+  return `${own}${choice}${option ? `: ${option.label}` : ""}${words ? `\nThe user's words: ${words}` : ""}`;
 }
