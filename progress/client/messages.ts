@@ -177,6 +177,12 @@ export interface ProgressMessages {
   raisedBy: (name: string) => string;
   copyChoice: (id: string, letter: string) => string;
   copyChoiceForAgent: (id: string, letter: string) => string;
+  answerInput: string;
+  answerPlaceholder: string;
+  sendAnswer: string;
+  sendingAnswer: string;
+  answerSent: string;
+  answerFailure: string;
   blockedAside: (note: string | undefined) => string;
   waitingDetail: (id: string, title: string) => string;
   waitingForTicket: (id: string) => string;

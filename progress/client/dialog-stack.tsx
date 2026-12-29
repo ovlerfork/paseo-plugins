@@ -1,4 +1,4 @@
-import type { PluginWorkspacePanelProps } from "@getpaseo/plugin/client";
+import { type PluginWorkspacePanelProps, useRpc } from "@getpaseo/plugin/client";
 import { Icon, Modal } from "@getpaseo/plugin/client/ui";
 import React, { useEffect, useRef, useState } from "react";
 import { isPage } from "../shared/attachments";
@@ -10,6 +10,7 @@ import { previewKind } from "../shared/attachments";
 import { QuestionView, useCopy } from "./questions";
 import { TicketStoryView } from "./ticket-dialog";
 import { ProgressLanguageProvider } from "./language";
+import { answerQuestion } from "../shared/rpc";
 
 type Colors = PluginWorkspacePanelProps["theme"]["colors"];
 type AttachmentContext = { workspaceId: string; workspaceDirectory: string; navigation?: PluginWorkspacePanelProps["navigation"] };
@@ -77,6 +78,7 @@ export function StackedDialog({
       }
     : undefined;
   const copy = useCopy();
+  const sendAnswer = useRpc(answerQuestion);
   const top = steps.at(-1);
   const back = steps.length > 1 ? () => setSteps((current) => current.slice(0, -1)) : undefined;
 
@@ -171,6 +173,16 @@ export function StackedDialog({
                     root={context.workspaceDirectory}
                     onCopy={(letter) => {
                       void copy(question, letter);
+                      onClose();
+                    }}
+                    onAnswer={async (choice, words) => {
+                      await sendAnswer({
+                        workspaceId: context.workspaceId,
+                        workspaceDirectory: context.workspaceDirectory,
+                        id: question.id,
+                        choice,
+                        words,
+                      });
                       onClose();
                     }}
                     onOpenAttachment={openAttachment}

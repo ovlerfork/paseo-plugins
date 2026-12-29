@@ -1,7 +1,7 @@
 import type { PluginWorkspacePanelProps } from "@getpaseo/plugin/client";
 import { copyText, Icon, Markdown, useToast } from "@getpaseo/plugin/client/ui";
 import React, { useState } from "react";
-import { Text, View } from "react-native";
+import { Text, TextInput, View } from "react-native";
 import type { Question } from "../shared/dashboard";
 import { AttachmentList, type Attachment, questionAttachments } from "./attachments";
 import { PressableRow } from "./row";
@@ -236,6 +236,7 @@ export function QuestionView({
   now,
   root,
   onCopy,
+  onAnswer,
   onOpenAttachment,
   children,
 }: {
@@ -245,6 +246,7 @@ export function QuestionView({
   // The worktree root the attachments' paths are relative to.
   root: string;
   onCopy(letter: string): void;
+  onAnswer?(choice: string, words?: string): Promise<void>;
   onOpenAttachment(attachment: Attachment, group: Attachment[]): void;
   children?: React.ReactNode;
 }) {
@@ -255,7 +257,7 @@ export function QuestionView({
         {!question.answer ? <QuestionState colors={colors} question={question} /> : null}
       </View>
       {question.answer ? <AnswerSummary colors={colors} question={question} now={now} /> : null}
-      <QuestionDetail colors={colors} question={question} now={now} root={root} onSurface1 onCopy={onCopy} onOpenAttachment={onOpenAttachment} />
+      <QuestionDetail colors={colors} question={question} now={now} root={root} onSurface1 onCopy={onCopy} onAnswer={onAnswer} onOpenAttachment={onOpenAttachment} />
       {children}
     </View>
   );
@@ -311,6 +313,7 @@ export function QuestionDetail({
   now,
   root,
   onCopy,
+  onAnswer,
   onOpenAttachment,
   onSurface1 = false,
 }: {
@@ -319,6 +322,7 @@ export function QuestionDetail({
   now: number;
   root: string;
   onCopy(letter: string): void;
+  onAnswer?(choice: string, words?: string): Promise<void>;
   onOpenAttachment(attachment: Attachment, group: Attachment[]): void;
   onSurface1?: boolean;
 }) {
@@ -326,6 +330,7 @@ export function QuestionDetail({
   const button = onSurface1 ? { rest: colors.surface2, pressed: colors.surface1 } : { rest: colors.surface1, pressed: colors.surface2 };
   return (
     <View style={{ gap: 8, paddingTop: 2 }}>
+      {!question.answer && onAnswer ? <AnswerEditor colors={colors} question={question} onAnswer={onAnswer} /> : null}
       {question.options.map((option) => {
         const recommended = option.letter === question.recommended;
         // Once answered, the border marks the choice made; before that, the agent's recommendation.
@@ -350,7 +355,7 @@ export function QuestionDetail({
                 </Text>
               ) : null}
             </View>
-            {!question.answer ? (
+            {!question.answer && !onAnswer ? (
               <PressScale
                 accessibilityRole="button"
                 accessibilityLabel={m.copyChoiceForAgent(question.id, option.letter)}
@@ -382,6 +387,70 @@ export function QuestionDetail({
         <When colors={colors} iso={question.askedAt} now={now} />
         {question.raisedBy ? m.raisedBy(question.raisedBy) : ""}
       </Text>
+    </View>
+  );
+}
+
+function AnswerEditor({ colors, question, onAnswer }: { colors: Colors; question: Question; onAnswer(choice: string, words?: string): Promise<void> }) {
+  const { messages: m } = useProgressLanguage();
+  const recommended = question.options.find((option) => option.letter === question.recommended);
+  const [choice, setChoice] = useState(question.recommended || recommended?.letter || "");
+  const [words, setWords] = useState(recommended?.label ?? (question.options.length ? "" : question.recommended));
+  const [sending, setSending] = useState(false);
+  const toast = useToast();
+  const send = async () => {
+    const selected = choice.trim() || words.trim();
+    if (!selected || sending) return;
+    setSending(true);
+    try {
+      await onAnswer(selected, words.trim() || undefined);
+      toast.show(m.answerSent, { variant: "success" });
+    } catch (error) {
+      toast.error(error instanceof Error ? error.message : m.answerFailure);
+      setSending(false);
+    }
+  };
+  return (
+    <View style={{ gap: 8, padding: 8, borderRadius: 8, backgroundColor: colors.surface1 }}>
+      <TextInput
+        accessibilityLabel={m.answerInput}
+        multiline
+        value={words}
+        onChangeText={setWords}
+        placeholder={m.answerPlaceholder}
+        placeholderTextColor={colors.foregroundMuted}
+        style={{ color: colors.foreground, fontSize: 13, lineHeight: 18, minHeight: 38, padding: 6, borderWidth: 1, borderColor: colors.border, borderRadius: 4 }}
+      />
+      <View style={{ flexDirection: "row", alignItems: "center", gap: 8 }}>
+        <Text style={{ flex: 1, color: colors.foregroundMuted, fontSize: 12, lineHeight: 17 }}>{choice ? `${choice}${recommended?.label ? ` · ${recommended.label}` : ""}` : ""}</Text>
+        <PressScale
+          accessibilityRole="button"
+          accessibilityLabel={m.sendAnswer}
+          disabled={!choice.trim() && !words.trim() || sending}
+          onPress={() => void send()}
+          style={({ pressed }) => ({ paddingHorizontal: 10, paddingVertical: 6, borderRadius: 4, backgroundColor: pressed ? colors.accent : colors.surface2, opacity: !choice.trim() && !words.trim() || sending ? 0.5 : 1 })}
+        >
+          <Text style={{ color: colors.foreground, fontSize: 12, lineHeight: 16, fontWeight: "600" }}>{sending ? m.sendingAnswer : m.sendAnswer}</Text>
+        </PressScale>
+      </View>
+      {question.options.length ? (
+        <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 6 }}>
+          {question.options.map((option) => (
+            <PressScale
+              key={option.letter}
+              accessibilityRole="button"
+              accessibilityLabel={`${option.letter} ${option.label}`}
+              onPress={() => {
+                setChoice(option.letter);
+                setWords(option.label);
+              }}
+              style={({ pressed }) => ({ paddingHorizontal: 8, paddingVertical: 4, borderRadius: 999, borderWidth: 1, borderColor: choice === option.letter ? colors.accent : colors.border, backgroundColor: pressed ? colors.surface2 : "transparent" })}
+            >
+              <Text style={{ color: colors.foreground, fontSize: 12, lineHeight: 16 }}>{option.letter}</Text>
+            </PressScale>
+          ))}
+        </View>
+      ) : null}
     </View>
   );
 }

@@ -61,13 +61,13 @@ Done when each of your tickets is done or skipped, or waits on a question.
 
 When a decision belongs to the user, ask it with `question ask`, lettered `--option`s and your `--recommend`. Read the `progress_question_ask` description or `paseo-progress question ask --help` before your first question. Both define a big question, which you mark with `--big "<the test it meets>"`.
 
-The user picks the question mode in Paseo's Settings, and `question ask` prints what that mode means for this question. Do what it prints. Record the user's reply ("Q7 A", or their own words) with `question answer Q7 A --words "<their words>"`, and do what that prints too.
+The user picks the question mode in Paseo's Settings, and `question ask` prints what that mode means for this question. Do what it prints. Record the user's reply ("Q7 A", or their own words) with `question answer Q7 A --words "<their words>"`, and do what that prints too. Progress sends answers directly to the agent that asked the question. Do not repeat an open question in a final reply or pass it through parent agents.
 
 - When the question is about how something looks, attach the screenshot or link with `--file`.
 - When the user asks about a question, answer in chat and add the explanation with `question update Q7 --background`. If explaining it changes your mind, also pass `--recommend` with the new option, say in `--background` what changed, and do what it prints.
 
 ## 4. Finish
 
-Your job is over when each of your tickets is done or skipped and each of your questions is answered. While questions wait on the user, leave the run open and tell the user in chat which ones. Then `finish` with a one-line outcome. `finish` closes the whole run: if it refuses, settle what is yours, and if it lists other agents' tickets, questions or blockers, leave them and the run open.
+Your job is over when each of your tickets is done or skipped and each of your questions is answered. While questions wait on the user, leave the run open. Then `finish` with a one-line outcome. `finish` closes the whole run: if it refuses, settle what is yours, and if it lists other agents' tickets, questions or blockers, leave them and the run open.
 
 Done when `show` says Finished with the right outcome.

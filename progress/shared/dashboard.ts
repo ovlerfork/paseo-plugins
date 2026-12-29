@@ -1,4 +1,13 @@
-import { EVENT_VERSION, eventSchema, type DELIVERABLE_KINDS, type FileLink, type ProgressEvent, type QuestionOption, type TicketStatus } from "./events.ts";
+import {
+  EVENT_VERSION,
+  eventSchema,
+  type DELIVERABLE_KINDS,
+  type FileLink,
+  type ProgressEvent,
+  type QuestionDeliveryState,
+  type QuestionOption,
+  type TicketStatus,
+} from "./events.ts";
 import { QUESTION_MODE_RULES, type QuestionState } from "./question-modes.ts";
 
 // One recorded change to a ticket, oldest first. `stage: ""` clears the stage.
@@ -53,10 +62,22 @@ export interface Question {
   background?: string;
   files: FileLink[];
   raisedBy?: string;
+  askerId?: string;
   ticketId?: string;
   askedAt: string;
+  deliveries: QuestionDelivery[];
   // `changedCourse`: the agent had built another option and changed course.
-  answer?: { choice: string; words?: string; changedCourse?: boolean; at: string };
+  answer?: { choice: string; words?: string; changedCourse?: boolean; answerId?: string; recipients?: string[]; at: string };
+}
+
+export interface QuestionDelivery {
+  id: string;
+  target: string;
+  messageId: string;
+  state: QuestionDeliveryState;
+  attempts: number;
+  error?: string;
+  at: string;
 }
 
 export interface Deliverable {
@@ -316,14 +337,45 @@ export function reduceProgress(
           background: event.background,
           files: event.files ?? [],
           raisedBy: event.raisedBy,
+          askerId: event.by,
           ticketId: event.ticket,
           askedAt: event.ts,
+          deliveries: [],
         });
         break;
       case "question.answer": {
         const question = questions.get(event.id);
         if (!question) issues.push({ line, reason: `unknown question ${event.id}` });
-        else question.answer = { choice: event.choice, words: event.words, changedCourse: event.changedCourse, at: event.ts };
+        else {
+          question.answer = {
+            choice: event.choice,
+            ...(event.words === undefined ? {} : { words: event.words }),
+            ...(event.changedCourse === undefined ? {} : { changedCourse: event.changedCourse }),
+            ...(event.answerId === undefined ? {} : { answerId: event.answerId }),
+            ...(event.recipients === undefined ? {} : { recipients: event.recipients }),
+            at: event.ts,
+          };
+        }
+        break;
+      }
+      case "question.delivery": {
+        const question = questions.get(event.question);
+        if (!question) {
+          issues.push({ line, reason: `unknown question ${event.question}` });
+          break;
+        }
+        const delivery = {
+          id: event.id,
+          target: event.target,
+          messageId: event.messageId,
+          state: event.state,
+          attempts: event.attempts ?? 0,
+          error: event.error,
+          at: event.ts,
+        } satisfies QuestionDelivery;
+        const previous = question.deliveries.findIndex((item) => item.id === event.id);
+        if (previous === -1) question.deliveries.push(delivery);
+        else question.deliveries[previous] = delivery;
         break;
       }
       case "question.update": {

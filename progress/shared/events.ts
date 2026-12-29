@@ -25,6 +25,10 @@ export const questionOptionSchema = z.object({
 });
 export type QuestionOption = z.infer<typeof questionOptionSchema>;
 
+export const QUESTION_DELIVERY_STATES = ["pending", "sent", "failed", "unavailable"] as const;
+export const questionDeliveryStateSchema = z.enum(QUESTION_DELIVERY_STATES);
+export type QuestionDeliveryState = z.infer<typeof questionDeliveryStateSchema>;
+
 const httpUrl = z.url().refine((value) => /^https?:\/\//i.test(value), "Use an HTTP or HTTPS URL");
 
 // Something attached to a question: a local path or a web link.
@@ -110,6 +114,19 @@ export const eventSchema = z.discriminatedUnion("type", [
     words: text.optional(),
     // True when the agent had to undo work built on another option.
     changedCourse: z.boolean().optional(),
+    answerId: text.optional(),
+    recipients: z.array(text).optional(),
+  }),
+  z.object({
+    ...base,
+    type: z.literal("question.delivery"),
+    id: text,
+    question: text,
+    target: text,
+    messageId: text,
+    state: questionDeliveryStateSchema,
+    attempts: z.number().int().nonnegative().optional(),
+    error: text.optional(),
   }),
   z.object({
     ...base,
