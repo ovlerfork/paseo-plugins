@@ -10,6 +10,7 @@
     "images/6-chat-rows.png",
     "images/7-empty-tools-note.png"
   ],
+  "build": [["npm", "install", "--omit=dev", "--no-audit", "--no-fund"]],
   "requirements": {
     "paseo": ">=0.13.0"
   }
