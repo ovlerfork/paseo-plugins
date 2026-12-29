@@ -12,6 +12,7 @@
   ],
   "build": [["npm", "install", "--omit=dev", "--no-audit", "--no-fund"]],
   "requirements": {
-    "paseo": ">=0.23.0"
+    "paseo": ">=0.23.0",
+    "app": ">=0.18.2"
   }
 }
