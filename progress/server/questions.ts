@@ -12,7 +12,7 @@ import { readAgents, type AgentRecord, type Recorded } from "./agents.ts";
 import { onBoardChange } from "./board-changes.ts";
 import { boardRoot } from "./paths.ts";
 import { appendProgress, readAllQuestions, readQuestions, readRecorded } from "./progress-file.ts";
-import { findStore, listBoards, saveRunCopy } from "./store.ts";
+import { boardFolder, listBoards, saveRunCopy } from "./store.ts";
 
 type Paseo = PluginHandlerContext["paseo"];
 // `directory` is any folder of the worktree the question was asked in, which
@@ -202,7 +202,7 @@ function addressees(question: Question, recorded: Recorded): Addressee[] {
 }
 
 export async function handleGetAddressees(input: QuestionInput): Promise<Addressee[]> {
-  const { directory } = findStore(boardRoot(input.directory));
+  const directory = await boardFolder(boardRoot(input.directory));
   const questions = await readQuestions(directory);
   // A notification can open one from an earlier run.
   const known = questions.some(({ id }) => id === input.id) ? questions : await readAllQuestions(directory);
@@ -213,7 +213,7 @@ export async function handleGetAddressees(input: QuestionInput): Promise<Address
 // is that option, or what they made of it.
 export async function handleAnswerQuestion(input: QuestionInput & { choice?: string; text: string }, { paseo }: { paseo: Paseo }): Promise<Addressee[]> {
   const root = boardRoot(input.directory);
-  const { directory } = findStore(root);
+  const directory = await boardFolder(root);
   const recorded = await readRecorded(directory);
   await appendProgress(
     directory,
@@ -244,6 +244,6 @@ export async function handleAnswerQuestion(input: QuestionInput & { choice?: str
 }
 
 export async function handleSendAnswerAgain(input: QuestionInput, { paseo }: { paseo: Paseo }): Promise<Addressee[]> {
-  await deliver(paseo, findStore(boardRoot(input.directory)).directory, (question) => question.id === input.id);
+  await deliver(paseo, await boardFolder(boardRoot(input.directory)), (question) => question.id === input.id);
   return handleGetAddressees(input);
 }

@@ -3,7 +3,7 @@ import type { Dashboard } from "../shared/dashboard.ts";
 import { NO_LEVELS, placeTickets, type Board, type Levels } from "../shared/levels.ts";
 import { type AgentRecord, readAgents, type Recorded } from "./agents.ts";
 import { readProgress, readRecorded, readRun } from "./progress-file.ts";
-import { listBoards } from "./store.ts";
+import { type BoardFolder, listBoards } from "./store.ts";
 
 type RecordedBoard = Board & { recorded: Recorded };
 
@@ -25,8 +25,12 @@ export function readBoards(): Promise<AllBoards> {
 }
 
 async function readAll(): Promise<AllBoards> {
+  return withAgents(await listBoards());
+}
+
+export async function withAgents(folders: BoardFolder[]): Promise<AllBoards> {
   const boards = await Promise.all(
-    (await listBoards()).map(async ({ root, directory, removed }) => ({
+    folders.map(async ({ root, directory, removed }) => ({
       root,
       directory,
       removed,
@@ -52,7 +56,12 @@ export async function readLevels(root: string, workspaceId: string, own: { direc
 
 function agentsOn(boards: RecordedBoard[]): Map<string, AgentRecord> {
   const ids = new Set(
-    boards.flatMap(({ events }) => events.flatMap((event) => [event.by, "owner" in event ? event.owner : undefined])).filter((id) => id !== undefined),
+    boards
+      .flatMap(({ events, dashboard }) => [
+        ...events.flatMap((event) => [event.by, "owner" in event ? event.owner : undefined]),
+        ...dashboard.questions.open.map(({ askerId }) => askerId),
+      ])
+      .filter((id) => id !== undefined),
   );
   // An agent above another may be recorded on a different board than its own.
   const recorded: Recorded = boards.reduce(

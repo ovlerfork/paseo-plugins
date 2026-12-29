@@ -7,7 +7,7 @@ import { access, readdir, readFile, stat } from "node:fs/promises";
 import { join } from "node:path";
 import { EMPTY_DASHBOARD, latestRun, parseProgress, reduceProgress, type Dashboard, type NextIds, type ParsedLine, type Ticket } from "../shared/dashboard.ts";
 import { EVENT_VERSION, eventSchema, PANEL_OPENED_NAME, PROGRESS_FILE_NAME, type ProgressEvent } from "../shared/events.ts";
-import { reduceQuestions, unsent, type Question } from "../shared/questions.ts";
+import { isQuestionEvent, reduceQuestions, unsent, type Question } from "../shared/questions.ts";
 import { recordedIn, type Recorded } from "./agents.ts";
 import { CLEARED_NAME, clearedFileName, clearedTicketLines, clearText, heldIdLines, withLinesBack } from "./cleared.ts";
 import { EARLIER_NAME, withoutEarlierRuns } from "./earlier.ts";
@@ -184,6 +184,26 @@ export async function moveEarlierRuns(directory: string): Promise<void> {
   // Most often the latest run is all there is, and nobody has to wait for a lock.
   if ((events.findLast(({ event }) => event.type === "run.start")?.line ?? 1) === 1) return;
   await moveAside(directory, async (text) => withoutEarlierRuns(text, parseProgress(text).events));
+}
+
+// Version 1.19.0 moved the open questions of earlier runs away with them.
+export async function bringOpenQuestionsBack(directory: string): Promise<void> {
+  const here = new Set((await readQuestions(directory)).map(({ id }) => id));
+  const lost = (await readAllQuestions(directory)).filter(({ id, answer }) => !answer && !here.has(id));
+  if (!lost.length) return;
+  await withLock(directory, LOCK_NAME, async () => {
+    const before = (await readText(directory)) ?? "";
+    const ids = new Set(lost.map(({ id }) => id));
+    const held = heldIdLines(parseProgress(before).events);
+    const isOfThem = (event: ProgressEvent) => isQuestionEvent(event) && ids.has(event.id);
+    const events = parseProgress(before).events.filter(({ line, event }) => held.has(line) && isOfThem(event));
+    const gone = new Set(events.map(({ line }) => line));
+    const lines = readAsideSync(directory, "question.")
+      .filter(isOfThem)
+      .map((event) => JSON.stringify(event));
+    // First in the file, where the runs before the latest one were.
+    await replaceText(directory, before, [...lines, ...before.split("\n").filter((_, index) => !gone.has(index + 1))].join("\n"));
+  });
 }
 
 async function moveAside(directory: string, split: (text: string) => Promise<{ text: string; lines: string; name: string } | null>): Promise<void> {

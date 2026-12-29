@@ -1433,7 +1433,7 @@ test("a new run shows a fresh dashboard while the old history stays beside the f
   await w.run("start", "Second run");
   const { dashboard } = await w.dashboard();
   assert.equal(dashboard.run?.title, "Second run");
-  assert.deepEqual([dashboard.tickets, dashboard.questions.open, dashboard.stuck], [[], [], []]);
+  assert.deepEqual([dashboard.tickets, ids(dashboard.questions.open), dashboard.stuck], [[], ["Q1"], []], "an open question goes on");
   assert.match((await w.run("ticket", "add", "Fresh", "--estimate", "5")).text, /^Added T01/, "ticket ids restart per run");
   const [earlier] = (await readdir(w.store)).filter((name) => name.startsWith("earlier-"));
   assert.match(await readFile(join(w.store, earlier), "utf8"), /"title":"Loan Options"/);

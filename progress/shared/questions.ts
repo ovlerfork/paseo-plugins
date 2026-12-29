@@ -23,6 +23,8 @@ export interface Question {
   // The agents that want the answer too.
   followers: string[];
   ticketId?: string;
+  // Asked before the run that is shown, and open since.
+  fromEarlierRun?: boolean;
   askedAt: string;
   answer?: Answer;
   // The last try to send the answer, for each recipient that had one.

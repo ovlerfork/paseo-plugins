@@ -18,7 +18,7 @@ interface Asked {
 }
 
 // Every question ever asked in the project of `root`. `open` are those the user
-// can still answer: only the latest run's, whoever asked in an earlier one is past it.
+// can still answer: not those on boards that were moved aside.
 async function projectQuestions(root: string, directory: string): Promise<{ answered: Asked[]; open: Asked[] }> {
   const answered: Asked[] = [];
   const open: Asked[] = [];

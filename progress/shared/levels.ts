@@ -148,8 +148,14 @@ export function placeTickets(root: string, workspaceId: string, boards: Board[],
 
   const untagged: Levels["untagged"] = {};
   for (const board of boards) {
+    const { open, answered } = board.dashboard.questions;
+    // Not from the events: one that is still open from an earlier run isn't in them.
+    for (const { id, askerId, askedAt, ticketId } of [...open, ...answered]) {
+      const task = ticketId ? undefined : taskOf(askerId, askedAt);
+      if (task && keys.has(task)) untagged[`question ${onBoard(board.root, id)}`] = task;
+    }
     for (const event of board.events) {
-      if (event.type !== "question.ask" && event.type !== "deliverable.add" && event.type !== "activity.add") continue;
+      if (event.type !== "deliverable.add" && event.type !== "activity.add") continue;
       const task = event.ticket ? undefined : taskOf(event.by, event.ts);
       if (task && keys.has(task)) untagged[`${event.type.split(".")[0]} ${onBoard(board.root, event.id)}`] = task;
     }

@@ -19,7 +19,7 @@ The tools and the command take the same values and print the same answers. The s
 
 ## 1. Set up
 
-Run `show` and continue an open run for this job. A Finished run is closed, so `start` a new one, then add every ticket in order:
+Run `show` and continue an open run for this job. A Finished run is closed, so `start` a new one. It prints the questions still open from before: withdraw each of yours that no longer matters with `question remove <id>`. Then add every ticket in order:
 
 - Title each `"Ticket 01: <title>"`. The dashboard shortens titles to that prefix.
 - Give each an `--estimate`, plus `--waits-for` when it can't start before another and `--source` when a spec file or issue describes it.

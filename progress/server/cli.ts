@@ -174,9 +174,11 @@ function unfinishedWork(dashboard: Dashboard): string[] {
   const label = (dashboard.run?.itemLabel ?? "Ticket").toLowerCase();
   const tickets = dashboard.tickets.filter((ticket) => !isSettled(ticket));
   const flagged = dashboard.stuck.filter((item) => item.kind === "manual");
+  // One from an earlier run is no work of this run. It stays open when this one ends.
+  const questions = dashboard.questions.open.filter((question) => !question.fromEarlierRun);
   return [
-    dashboard.questions.open.length
-      ? `open questions ${dashboard.questions.open.map((question) => question.id).join(", ")} (record the answer with "question answer", or withdraw with "question remove")`
+    questions.length
+      ? `open questions ${questions.map((question) => question.id).join(", ")} (record the answer with "question answer", or withdraw with "question remove")`
       : "",
     tickets.length ? `${label}s not done or skipped: ${tickets.map((ticket) => ticket.id).join(", ")}` : "",
     flagged.length ? `flagged blockers ${flagged.map((item) => item.id).join(", ")} (clear with "stuck clear")` : "",
@@ -194,13 +196,18 @@ function clearTicker() {
 const commands: Record<string, Command> = {
   start: {
     usage: `start "<title>" [--subtitle <text>] [--item-label <word>]`,
-    summary: "Start a new run. Earlier runs leave the dashboard and stay in a file beside it.",
+    summary:
+      "Start a new run. Earlier runs leave the dashboard and stay in a file beside it. Questions the user has not answered yet stay open, and it prints them.",
     options: { subtitle: { type: "string" }, "item-label": { type: "string" } },
-    run({ positionals, values, mode }) {
+    run({ positionals, values, state, mode, agentId }) {
       const title = required(positionals[0], "run title");
+      const open = state.dashboard.questions.open.map(
+        ({ id, title: about, question, askerId }) =>
+          `\n  ${id} ${about} (asked by ${askerId === agentId ? "you" : "another agent"}): ${question.replace(/\s+/g, " ")}`,
+      );
       return {
         event: { type: "run.start", title, subtitle: stringOption(values.subtitle), itemLabel: stringOption(values["item-label"]) },
-        message: `Started run: ${title}\n${modeLine(mode)}`,
+        message: `Started run: ${title}\n${modeLine(mode)}${open.length ? `\nStill open from before, and the user can still answer them. Withdraw one that no longer matters with "question remove <id>":${open.join("")}` : ""}`,
       };
     },
   },
@@ -577,7 +584,7 @@ async function cutToPart(dashboard: Dashboard, directory: string, agentId: strin
   try {
     part = partOf(
       agentId,
-      events.flatMap((event) => event.by ?? []),
+      [...events.map((event) => event.by), ...dashboard.questions.open.map((question) => question.askerId)].filter((id) => id !== undefined),
       await readRecorded(directory),
     );
   } catch {}
@@ -690,7 +697,9 @@ export async function runCli(argv: string[], options: CliOptions): Promise<numbe
       now,
       (state) => {
         const finished = state.dashboard.run?.finished;
-        if (finished && command !== commands.start) {
+        // A question still open from an earlier run can be settled after this one, too.
+        const settles = first === "question" && second !== "ask" && state.dashboard.questions.open.length > 0;
+        if (finished && command !== commands.start && !settles) {
           throw new UsageError(`The run "${state.dashboard.run!.title}" is finished. Start new work with: ${USAGE_NAME} start "<title>"`);
         }
         const { positionals, values } = parsed;

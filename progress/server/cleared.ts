@@ -98,7 +98,9 @@ function removedLines(run: ParsedLine[], newest: Map<number, ProgressEvent>): Pa
     items.get(item)!.push(entry);
   }
   const removals: string[] = Object.values(REMOVAL);
-  return [...items.values()].filter((own) => removals.includes(own.at(-1)!.event.type) && !own.some(({ line }) => newest.has(line)));
+  // Withdrawing a question of an earlier run is alone here, and has to stay with the question.
+  const isOfRun = (own: ParsedLine[]) => own.some(({ event }) => event.type in REMOVAL);
+  return [...items.values()].filter((own) => removals.includes(own.at(-1)!.event.type) && isOfRun(own) && !own.some(({ line }) => newest.has(line)));
 }
 
 // Whether the ticket was brought back with "ticket restore" and not updated

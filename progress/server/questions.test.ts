@@ -1,10 +1,10 @@
 import assert from "node:assert/strict";
-import { existsSync, mkdirSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { basename, join } from "node:path";
 import test from "node:test";
-import { handleGetDashboard } from "./dashboard.ts";
+import { handleGetAttention, handleGetDashboard } from "./dashboard.ts";
 import { readInbox } from "./inbox.ts";
-import { appendProgress, readAllQuestions, readProgress, readQuestions, readRun } from "./progress-file.ts";
+import { appendProgress, bringOpenQuestionsBack, moveEarlierRuns, readAllQuestions, readProgress, readQuestions, readRun } from "./progress-file.ts";
 import { handleAnswerQuestion, handleGetAddressees, handleSendAnswerAgain, sendWhatFailedTo, startSendingAnswers } from "./questions.ts";
 import { type Agents, ASK, run, setup, until } from "../../test-support/progress-boards.ts";
 import { clearRemovedWorktrees, findStore } from "./store.ts";
@@ -378,5 +378,97 @@ test("a question on a removed worktree stays in the inbox, is answered from ther
   await until(async () => (await inbox()).length === 0);
   await run(shop, "other", "ticker", "set", "Painting");
   assert.equal(existsSync(directory), false);
+  const [first] = await handleGetAddressees({ directory: task, id: "Q1" });
+  assert.deepEqual([first.agentId, first.state], ["asker", "sent"], "a screen still open can ask about it");
+  assert.equal((await handleSendAnswerAgain({ directory: task, id: "Q1" }, { paseo })).length, 2);
+  assert.equal(sent.length, 2);
+  const [named] = await readInbox({ board: task, id: "Q1" });
+  assert.deepEqual([named.board, named.question.answer?.choice], [task, "A"], "a notification still opens it");
   assert.match((await run(shop, "other", "question", "find", "colour")).text, /task-[^ ]*\/Q1 Colour \([^]*Answer: A, Blue/);
+});
+
+test("an open question goes on in the next run until it is answered or withdrawn", async (t) => {
+  const { shop } = setup(t, { user: { workspace: "main" }, asker: { title: "Painter" }, next: { parent: "user" } });
+  const { directory } = findStore(shop);
+  await run(shop, "asker", "start", "First");
+  await run(shop, "asker", "ticket", "add", "Paint", "--estimate", "5");
+  await run(shop, "asker", ...ASK, "--ticket", "T01");
+  await run(shop, "asker", ...ASK.with(2, "Brush"));
+  await run(shop, "asker", ...ASK.with(2, "Lamp"));
+  const { text } = await run(shop, "next", "start", "Second");
+  assert.match(text, /"question remove <id>":\n {2}Q1 Colour \(asked by another agent\): Which colour\?\n {2}Q2 Brush/);
+  await run(shop, "next", "ticket", "add", "Another first ticket", "--estimate", "5");
+  await run(shop, "user", "ticket", "add", "By a second agent", "--estimate", "5");
+
+  const context = {} as Parameters<typeof handleGetDashboard>[1];
+  const input = { workspaceId: "main", workspaceDirectory: shop };
+  const shown = await handleGetDashboard(input, context);
+  assert.ok("dashboard" in shown);
+  assert.deepEqual(
+    shown.dashboard.questions.open.map(({ id, ticketId }) => [id, ticketId]),
+    [
+      ["Q1", undefined],
+      ["Q2", undefined],
+      ["Q3", undefined],
+    ],
+    "T01 is another ticket now",
+  );
+  assert.equal((await handleGetAttention(input, context)).questions, 3, "the pill counts them");
+  assert.deepEqual(
+    (await readInbox()).map(({ question, task, asker }) => [question.id, task, asker?.title]),
+    ["Q1", "Q2", "Q3"].map((id) => [id, null, "Painter"]),
+  );
+  assert.match((await run(shop, "asker", "show")).text, /Q1/, "its asker sees it");
+  assert.match((await run(shop, undefined, "question", "waiting")).text, /asker/);
+
+  // Withdrawn and answered in this run, which is cleared and closed around them.
+  await run(shop, "asker", "question", "remove", "Q2");
+  const { paseo, sent } = fakePaseo();
+  await handleAnswerQuestion({ directory: shop, id: "Q1", choice: "A", text: "Blue" }, { paseo });
+  assert.equal(sent[0].to, "asker");
+  await run(shop, "next", "ticket", "update", "T01", "--status", "done");
+  await run(shop, "user", "ticket", "update", "T02", "--status", "done");
+  const { dashboard } = await readProgress(directory);
+  assert.deepEqual([dashboard.questions.open.map(({ id }) => id), dashboard.questions.answered.map(({ id }) => id), dashboard.issues], [["Q3"], ["Q1"], []]);
+  assert.equal((await run(shop, "next", "finish", "Done")).code, 0, "it is no work of this run");
+  assert.equal((await run(shop, "asker", "question", "answer", "Q3", "B")).code, 0, "an answer given in chat after the run ended");
+  await run(shop, "next", "start", "Third");
+  assert.deepEqual((await readProgress(directory)).dashboard.questions, { open: [], answered: [] });
+  assert.deepEqual(
+    (await readAllQuestions(directory)).map(({ id, answer }) => [id, answer?.choice]),
+    [
+      ["Q1", "A"],
+      ["Q3", "B"],
+    ],
+    "the withdrawn one stays withdrawn",
+  );
+});
+
+test("an open question that 1.19.0 moved away with its run comes back, once", async (t) => {
+  const { shop } = setup(t, { asker: {} });
+  const { directory } = findStore(shop);
+  await run(shop, "asker", "start", "First");
+  await run(shop, "asker", ...ASK);
+  await run(shop, "asker", "question", "answer", "Q1", "A");
+  await run(shop, "asker", ...ASK);
+  await run(shop, "asker", "start", "Second");
+  // As 1.19.0 left it: the question in the file beside, a pair that holds its id here.
+  const file = join(directory, "progress.jsonl");
+  const lines = readFileSync(file, "utf8").split("\n");
+  const ask = lines.find((line) => line.includes('"question.ask"'))!;
+  const rest = lines.filter((line) => line !== ask);
+  const { ts, id } = JSON.parse(ask);
+  assert.equal(id, "Q2");
+  const [beside] = readdirSync(directory).filter((name) => name.startsWith("earlier-"));
+  writeFileSync(join(directory, beside), `${readFileSync(join(directory, beside), "utf8")}${ask}\n`);
+  writeFileSync(file, [ask, JSON.stringify({ v: 1, ts, type: "question.remove", id }), ...rest].join("\n"));
+  const open = async () => (await readProgress(directory)).dashboard.questions.open.map((question) => question.id);
+  assert.deepEqual(await open(), []);
+  for (let i = 0; i < 2; i++) {
+    await moveEarlierRuns(directory);
+    await bringOpenQuestionsBack(directory);
+    assert.deepEqual(await open(), ["Q2"]);
+  }
+  assert.equal(readFileSync(file, "utf8").split('"question.ask"').length, 2);
+  assert.match((await run(shop, "asker", ...ASK)).text, /^Asked Q3 /);
 });

@@ -1,4 +1,5 @@
 // The questions of every worktree, removed ones too, in one list, and the notification for each new one.
+import { existsSync } from "node:fs";
 import { readFile } from "node:fs/promises";
 import { join } from "node:path";
 import type { PluginNotifications } from "@getpaseo/plugin/server";
@@ -7,9 +8,10 @@ import { unsent, type Question } from "../shared/questions.ts";
 import type { InboxQuestion } from "../shared/rpc.ts";
 import type { AgentRecord } from "./agents.ts";
 import { followBoards } from "./board-changes.ts";
-import { readBoards } from "./levels.ts";
+import { readBoards, withAgents } from "./levels.ts";
 import { readAllQuestions } from "./progress-file.ts";
 import { receiverOf } from "./questions.ts";
+import { boardFolder } from "./store.ts";
 import { writeFileIn } from "./system.ts";
 
 const place = ({ question }: InboxQuestion) => (question.state === "building" ? 1 : 0);
@@ -23,12 +25,20 @@ export async function readInbox(named: { board?: string; id?: string } = {}): Pr
     const undelivered = answered.filter((question) => unsent(question).some((recipient) => receiverOf(recipient, board.recorded)));
     return [...open, ...undelivered].map((question) => entryOf(board, question, agents));
   });
-  if (named.id && !list.some(({ board, question }) => board === named.board && question.id === named.id)) {
-    const board = boards.find(({ root }) => root === named.board);
-    const question = board && (await readAllQuestions(board.directory)).find(({ id }) => id === named.id);
-    if (question) list.push(entryOf(board, question, agents));
+  if (named.board && named.id && !list.some(({ board, question }) => board === named.board && question.id === named.id)) {
+    const entry = await readNamed(named.board, named.id);
+    if (entry) list.push(entry);
   }
   return list.toSorted((a, b) => place(a) - place(b) || Date.parse(a.question.askedAt) - Date.parse(b.question.askedAt));
+}
+
+async function readNamed(root: string, id: string): Promise<InboxQuestion | undefined> {
+  const directory = await boardFolder(root);
+  if (!existsSync(directory)) return undefined;
+  const question = (await readAllQuestions(directory)).find((candidate) => candidate.id === id);
+  if (!question) return undefined;
+  const { boards, agents } = await withAgents([{ root, directory, removed: !existsSync(root) }]);
+  return entryOf(boards[0], question, agents);
 }
 
 function entryOf(board: Board, question: Question, agents: Map<string, AgentRecord>): InboxQuestion {
@@ -41,7 +51,8 @@ function entryOf(board: Board, question: Question, agents: Map<string, AgentReco
   return {
     board: board.root,
     question,
-    task: ticket?.title ?? run?.title ?? null,
+    // The run now on the board is not the one an earlier question was about.
+    task: ticket?.title ?? (question.fromEarlierRun ? null : (run?.title ?? null)),
     asker: asker ? { id: asker.id, title: asker.title, workspaceId: asker.workspaceId } : null,
   };
 }

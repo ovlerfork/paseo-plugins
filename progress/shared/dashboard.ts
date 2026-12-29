@@ -1,5 +1,5 @@
 import { EVENT_VERSION, eventSchema, type DELIVERABLE_KINDS, type FileLink, type ProgressEvent, type TicketStatus } from "./events.ts";
-import { applyQuestionEvent, isQuestionEvent, type Question } from "./questions.ts";
+import { applyQuestionEvent, isQuestionEvent, reduceQuestions, type Question } from "./questions.ts";
 
 export type { Question } from "./questions.ts";
 
@@ -214,7 +214,8 @@ export function latestRun(events: ParsedLine[]): ParsedLine[] {
 
 // Folds the events of the latest run into what the panel shows at `now`, how
 // long that stays true while the events don't change, and the ids new items get.
-// Everything before the last `run.start` belongs to earlier runs and is ignored.
+// Everything before the last `run.start` belongs to earlier runs. Only the
+// questions still open then go on: the user has not answered them yet.
 export function reduceProgress(
   parsed: { events: ParsedLine[]; issues: FileIssue[] },
   now: Date,
@@ -225,6 +226,10 @@ export function reduceProgress(
   let run: Dashboard["run"] = null;
   const tickets = new Map<string, Ticket>();
   const questions = new Map<string, Question>();
+  for (const question of reduceQuestions(parsed.events.slice(0, parsed.events.length - events.length).map(({ event }) => event)).values()) {
+    // Ticket ids start over with each run, so its ticket's id is another ticket's now.
+    if (!question.answer) questions.set(question.id, { ...question, ticketId: undefined, fromEarlierRun: true });
+  }
   const deliverables = new Map<string, Deliverable>();
   const activity = new Map<string, Activity>();
   let ticker: Dashboard["ticker"] = null;

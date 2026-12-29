@@ -179,6 +179,15 @@ async function foldersIn(folder: string): Promise<string[]> {
   return entries.filter((entry) => entry.isDirectory()).map((entry) => entry.name);
 }
 
+// Where the board of a worktree is now: moved aside, when the worktree was
+// removed and nothing on it waits any more. The last one, when several had the path.
+export async function boardFolder(root: string, home = homedir()): Promise<string> {
+  const own = outsideDirectory(root, home);
+  if (existsSync(own)) return own;
+  const moved = (await foldersIn(join(stateRoot(home), REMOVED_FOLDER))).filter((name) => name.startsWith(`${basename(own)}-`)).toSorted();
+  return moved.length ? join(stateRoot(home), REMOVED_FOLDER, moved.at(-1)!) : own;
+}
+
 // The worktree's working files, always outside the repo. Progress never reads
 // a repo's .scratch, where 0.1.x kept them: a cloned repo could put anything there.
 export function findStore(root: string, home = homedir()): Store {

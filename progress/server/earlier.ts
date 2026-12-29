@@ -3,7 +3,7 @@
 // latest run, so the runs before it go to a file beside it. progress-file.ts
 // does the reading and writing.
 import type { ParsedLine } from "../shared/dashboard.ts";
-import { isQuestionEvent, reduceQuestions, unsent } from "../shared/questions.ts";
+import { isQuestionEvent, recipientsOf, reduceQuestions, unsent } from "../shared/questions.ts";
 import { recordedIn } from "./agents.ts";
 import { heldIdLines, newestQuestionLine, removalOf } from "./cleared.ts";
 
@@ -18,15 +18,17 @@ export interface Leaving {
 }
 
 // Null when all that is left of earlier runs is still needed: the questions
-// whose answer has not reached its agent, what is recorded of those agents, and
-// the line with the newest question id, because these ids go on from run to run.
+// that are open, that the latest run answered or withdrew, or whose answer has
+// not reached its agent, what is recorded of those agents, and the line with the
+// newest question id, because these ids go on from run to run.
 export function withoutEarlierRuns(text: string, events: ParsedLine[]): Leaving | null {
   const start = events.findLast(({ event }) => event.type === "run.start");
   if (!start) return null;
   const all = events.map(({ event }) => event);
-  const undelivered = [...reduceQuestions(all).values()].filter((question) => unsent(question).length);
-  const questions = new Set(undelivered.map(({ id }) => id));
-  const agents = new Set(undelivered.flatMap(unsent));
+  const waiting = [...reduceQuestions(all).values()].filter((question) => !question.answer || unsent(question).length);
+  const settledNow = events.flatMap(({ line, event }) => (line > start.line && isQuestionEvent(event) && event.type !== "question.delivery" ? [event.id] : []));
+  const questions = new Set([...waiting.map(({ id }) => id), ...settledNow]);
+  const agents = new Set(waiting.flatMap((question) => (question.answer ? unsent(question) : recipientsOf(question))));
   const recorded = recordedIn(all);
   // A set visits what is added to it on the way.
   for (const id of agents) {
