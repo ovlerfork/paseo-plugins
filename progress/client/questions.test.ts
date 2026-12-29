@@ -37,7 +37,7 @@ function text(node: unknown): string {
 
 function AnimatedValue() {}
 
-function renderQuestion(question: Record<string, unknown>, platform = "web") {
+function renderQuestion(question: Record<string, unknown>, platform = "web", addressees: unknown[] = []) {
   let messages: unknown;
   const h = clientHarness(directory, {
     react: {
@@ -56,12 +56,14 @@ function renderQuestion(question: Record<string, unknown>, platform = "web") {
       Easing: { out: (f: unknown) => f, quad: () => 0, cubic: () => 0, bezier: () => () => 0 },
       Animated: { Value: AnimatedValue, timing: () => ({ start() {} }), loop: () => ({ start() {} }), View: "View" },
     },
-    "@getpaseo/plugin/client/ui": { Icon: () => null, Markdown: "Markdown", useToast: () => ({}), copyText: async () => {} },
+    "@getpaseo/plugin/client": { useRpc: () => async () => [] },
+    "@tanstack/react-query": { useQuery: () => ({ data: addressees }), useQueryClient: () => ({ invalidateQueries: async () => {} }) },
+    "@getpaseo/plugin/client/ui": { Icon: () => null, Markdown: "Markdown", TextInput: "TextInput", useToast: () => ({}), copyText: async () => {} },
   });
   messages = h.load("client/i18n.ts").messagesFor("en");
   const { QuestionView } = h.load("client/questions.tsx");
   const colors = new Proxy({}, { get: () => "#112233" }); // every theme color, one hex
-  return expand(QuestionView({ colors, question, now: Date.parse("2026-11-06T12:00:00Z"), root: "/repo", onCopy() {}, onOpenAttachment() {} }));
+  return expand(QuestionView({ colors, question, now: Date.parse("2026-11-06T12:00:00Z"), root: "/repo", onOpenAttachment() {} }));
 }
 
 const question = {
@@ -73,6 +75,8 @@ const question = {
   state: "waiting",
   background: `Why: sign in at ${URL_TEXT}/background first`,
   files: [],
+  followers: [],
+  deliveries: [],
   askedAt: "2026-11-06T11:00:00Z",
 };
 
@@ -92,13 +96,23 @@ test("a question without a background draws no empty Markdown", () => {
   assert.deepEqual(drawn, [`Open ${URL_TEXT} to continue`]);
 });
 
-test("the text on the question card can be selected: the options' labels and consequences too", () => {
-  const texts = collect(renderQuestion(question), "Text");
+const answer = { choice: "A", recipients: ["agent"], at: "2026-11-06T11:30:00Z" };
+
+test("an answered question's options can be selected as text", () => {
+  const texts = collect(renderQuestion({ ...question, answer }), "Text");
   for (const wanted of [`Use ${URL_TEXT}/a`, "Then reload"]) {
     const found = texts.find((element) => text(element).includes(wanted));
     assert.ok(found, `no Text carries ${wanted}`);
     assert.equal(found.props.selectable, true, `${wanted} is not selectable`);
   }
+});
+
+test("an answered question says who has the answer, why it did not arrive, and offers to send it again", () => {
+  const agent = { agentId: "agent", title: "Painter", receiver: { id: "agent", title: "Painter" }, reopens: false };
+  const shown = (state: Record<string, unknown>) => text(renderQuestion({ ...question, answer }, "web", [{ ...agent, ...state }]));
+  assert.match(shown({ state: "sent" }), /Sent to Painter/);
+  assert.doesNotMatch(shown({ state: "sent" }), /Send again/);
+  assert.match(shown({ state: "failed", error: "provider is down" }), /Not delivered to Painterprovider is downSend again/);
 });
 
 test("an HTML file on a question links to its full path, so pressing it opens Paseo's preview in a tab on desktop and phones", () => {

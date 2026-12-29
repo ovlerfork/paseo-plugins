@@ -8,7 +8,7 @@ import { PressScale } from "./motion";
 import { type Attachment, isPreviewable, useAttachmentOpener } from "./attachments";
 import { StackedDialog } from "./dialog-stack";
 import { galleryFiles } from "./preview";
-import { QuestionDetail, QuestionState, useCopy } from "./questions";
+import { QuestionDetail, QuestionState } from "./questions";
 import { errorText } from "./errors";
 import { raised, withAlpha } from "./surfaces";
 import { useProgressLanguage } from "./language";
@@ -25,8 +25,8 @@ const TOUCH_TARGET = 44;
 // Paseo unmounts the popover when it closes, so reopening comes back to where the user was.
 const shownQuestions = new Map<string, string>();
 
-// What the pill opens: the open questions with their Copy buttons, and anything
-// stuck, so the user can answer without leaving the chat.
+// What the pill opens: the open questions, to answer without leaving the chat,
+// and anything stuck.
 export function AttentionPopover({ theme, host, layout, workspaceId, close, openPanel }: PluginButtonContentProps & { openPanel(): void }) {
   const { messages: m } = useProgressLanguage();
   const colors = theme.colors;
@@ -39,7 +39,6 @@ export function AttentionPopover({ theme, host, layout, workspaceId, close, open
   const dashboard = query.data?.configured ? query.data.dashboard : null;
   // Stored paths are relative to the worktree root, which can sit above the workspace directory.
   const root = query.data?.root ?? directory ?? "";
-  const copy = useCopy();
   // Previews open in a dialog over the popover, which stays open to return to.
   // Links and other files leave Paseo, so the popover closes for those.
   const [previewing, setPreviewing] = useState<{ attachment: Attachment; group: Attachment[] } | null>(null);
@@ -60,10 +59,6 @@ export function AttentionPopover({ theme, host, layout, workspaceId, close, open
           compact={layout.compact}
           touch={touch}
           onSurface1={onSurface1}
-          onCopy={async (question, letter) => {
-            await copy(question, letter);
-            close();
-          }}
           onOpenAttachment={(attachment, from) => {
             group.current = from;
             if (!isPreviewable(attachment)) close();
@@ -161,7 +156,6 @@ export function AttentionList({
   compact,
   touch,
   onSurface1,
-  onCopy,
   onOpenAttachment,
 }: {
   colors: Colors;
@@ -172,7 +166,6 @@ export function AttentionList({
   compact: boolean;
   touch: boolean;
   onSurface1: boolean;
-  onCopy(question: Question, letter: string): void;
   onOpenAttachment(attachment: Attachment, group: Attachment[]): void;
 }) {
   const { messages: m } = useProgressLanguage();
@@ -190,7 +183,6 @@ export function AttentionList({
     shownQuestions.set(workspaceId, target.id);
     setShownId(target.id);
   };
-  const advancePast = (copied: Question) => shownQuestions.set(workspaceId, (open[index + 1] ?? copied).id);
   const step = { colors, touch, onSurface1, onPress: show };
   const stepping = open.length > 1;
   const position = m.questionPosition(open.length);
@@ -229,12 +221,8 @@ export function AttentionList({
               question={question}
               now={now}
               root={root}
-              onSurface1={onSurface1}
               onOpenAttachment={onOpenAttachment}
-              onCopy={(letter) => {
-                advancePast(question);
-                onCopy(question, letter);
-              }}
+              onAnswered={() => open[index + 1] && show(open[index + 1])}
             />
           </View>
         ) : null}

@@ -2,10 +2,6 @@
 
 # Progress
 
-Question options can be edited and sent directly to the agent that asked. The
-answer is recorded before delivery and uses a stable message id, so a failed
-send can be retried without sending the same answer twice.
-
 A plugin for Paseo 0.13 and later that gives each worktree a live progress dashboard. Agents record progress with the Progress tools Paseo 0.14 hands them, or with the `paseo-progress` command. Each change adds one line to the worktree's progress file. That file lives outside the repo, so git never sees it. The **Progress** panel draws the dashboard from that file and updates by itself.
 
 <img src="images/1-panel.png" alt="The Progress panel in Explorer" width="440">
@@ -17,14 +13,14 @@ The dashboard shows:
 - percent of estimated work done, time done of time estimated (like "1h 30m of 2h"; once everything is done, how long it really took), and a bar with one segment per ticket
 - **Stuck:** blocked tickets, working tickets with no update for longer than their estimate, and blockers the agent flags
 - **Tickets:** estimate, status, and the working ticket's stage. A ticket that waits for another (`--waits-for T03`) shows "Waits for Ticket 03" under its title until that one is done; waiting is the order of work, so it never counts as stuck, even if the agent also marked it blocked. Press a ticket for its story in a dialog. A summary on top shows its status and stage, time worked against the estimate as a bar that turns red past it, the agent's latest status line while it's working, and the agent on it. Tabs below hold the rest, each only when it has something: the ticket's write-up when it has a `--source` file (the start of it, with the rest a press away), a timeline of its stages and statuses with how long each took, and the activity, questions and deliverables that belong to it. The agent on a ticket shows by its chat title; pressing it opens that chat. Items tagged with `--ticket` belong exactly; older, untagged ones are matched by when they happened and marked "by time"
-- **Questions:** each with a permanent reference (Q1, Q2, ...), lettered options, and the option the agent recommends. You pick what the agent does while you decide in Paseo's Settings (Settings, Plugins, Progress, Settings). **Stop**: it stops all work until you answer. **Work around**, the default: it holds what your answer affects and keeps working on the rest. **Keep building**: it builds its recommendation and changes course if you pick another, except for big questions, which wait. A question is big when building ahead would send something off your computer, when the answer sets something people or programs outside the repo rely on, or when most of the remaining work would be built on it. Each open question shows what the agent is doing: "Agent stopped until you answer", "Waiting for you" (with the reason when it's big), or "Building with B: <its label>". Press a question to open it in a dialog, then edit the option in the answer box and press **Send answer**. Progress records the answer before sending it directly to the agent that asked. Files and links the agent attached (`--file`) open like deliverables: images, videos, PDFs and text files preview in Paseo (with **Back** to the question), a folder lists its files there, links open in Paseo's browser, audio files open in their default app, and any other file copies its path. From the pill's popover, the preview opens over the popover, which stays open so you can go back to it. Answers stay listed under the same reference.
+- **Questions:** each with a permanent reference (Q1, Q2, ...), lettered options, and the option the agent recommends. You pick what the agent does while you decide in Paseo's Settings (Settings, Plugins, Progress, Settings). **Stop**: it stops all work until you answer. **Work around**, the default: it holds what your answer affects and keeps working on the rest. **Keep building**: it builds its recommendation and changes course if you pick another, except for big questions, which wait. A question is big when building ahead would send something off your computer, when the answer sets something people or programs outside the repo rely on, or when most of the remaining work would be built on it. Each open question shows what the agent is doing: "Agent stopped until you answer", "Waiting for you" (with the reason when it's big), or "Building with B: <its label>". Press a question to open it in a dialog. The recommendation is picked already: press **Send** to agree, or press another option, change its text in the box if you like, and send that. **Your own answer** takes an answer that is none of the options. The line beside **Send** names the agent that gets it. See [Answers](#answers). Files and links the agent attached (`--file`) open like deliverables: images, videos, PDFs and text files preview in Paseo (with **Back** to the question), a folder lists its files there, links open in Paseo's browser, audio files open in their default app, and any other file copies its path. From the pill's popover, the preview opens over the popover, which stays open so you can go back to it. Answers stay listed under the same reference.
 - **Activity**, **Answered** questions and **Deliverables** (press one to open it), sharing one card with a tab for each; the panel remembers the tab you picked. Each shows the newest 10, with **Show 10 older** below
 
-<img src="images/2-ticket.png" alt="A ticket's story: its status, time against the estimate, the agent on it, and its timeline" width="400"> <img src="images/3-question.png" alt="A question waiting for an answer, with lettered options, the agent's recommendation and Copy buttons" width="400">
+<img src="images/2-ticket.png" alt="A ticket's story: its status, time against the estimate, the agent on it, and its timeline" width="400"> <img src="images/3-question.png" alt="A question waiting for an answer, with its options, the answer to send and the agent that gets it" width="400">
 
 <img src="images/5-settings.png" alt="Progress settings in Paseo: Questions set to Work around, Language set to System, the Agent Skills section with View skill, and Agent tools showing Paseo tools off with how to turn them on" width="600">
 
-The panel lives in Explorer, beside the agent chat, so you can watch both. Open it from Command Center with **Open Progress**. The cog at the top right of the panel opens the plugin's Settings. After an update, the panel shows what's new once, including any versions you skipped. When questions are waiting or something is stuck, a pill above the message box says so, for example `3 questions`. With something stuck too, it shortens to `3Q · 1 stuck` to fit. Pressing it opens a popover with an open question, its choices and their Copy buttons, and what is stuck, so you can answer without leaving the chat. With more than one question, the arrows beside **Question 1 of 3** step through them. After you copy an answer, the popover opens on the next question. **Open Progress** at the bottom opens the panel in Explorer.
+The panel lives in Explorer, beside the agent chat, so you can watch both. Open it from Command Center with **Open Progress**. The cog at the top right of the panel opens the plugin's Settings. After an update, the panel shows what's new once, including any versions you skipped. When questions are waiting or something is stuck, a pill above the message box says so, for example `3 questions`. With something stuck too, it shortens to `3Q · 1 stuck` to fit. Pressing it opens a popover with an open question to answer, and what is stuck, so you can answer without leaving the chat. With more than one question, the arrows beside **Question 1 of 3** step through them. After you send an answer, the popover shows the next question. **Open Progress** at the bottom opens the panel in Explorer.
 
 <img src="images/4-pill.png" alt="The pill above the message box, showing two questions waiting" width="600">
 
@@ -64,13 +60,25 @@ The command, and **Install skill** in the panel, look for Paseo's own command in
 
 Setting `PASEO_PROGRESS_PLUGIN_DIR` to a plugin folder makes the command run that copy without asking Paseo. Use it only for testing, because an installed plugin's folder changes with every update.
 
+## Answers
+
+An answer goes straight to the agent that asked, as a message in its chat. When the agent is working, the answer joins the running turn, which goes on. When it is idle, the answer starts a turn. When it is archived, the answer goes to the nearest open agent above it that another agent started, and without one the asking agent is opened again. Your own chat at the top gets the answer only when the asking agent's folder is gone, so that it can't be opened. The dialog says who gets the answer before you send it.
+
+The message says which option you picked, or that you changed its text, and in Keep building mode whether to undo work built on another option.
+
+Progress records the answer before it sends it. If it can't be delivered, the question stays at the top of the panel with the reason and a **Send again** button. Progress also tries again when the plugin starts and when the agent opens. An answer never arrives twice.
+
+An answer you give in chat works too: the agent records it with `question answer`.
+
+Agents ask once. `question ask` shows the agent what you have answered in the same project, in every worktree and earlier run, so it can withdraw a question that is settled. It also lists the project's open questions. An agent with the same question runs `question follow <reference>` instead, and gets the answer as well. `paseo-progress question waiting` prints the ids of all agents that wait for an answer, for scripts.
+
 ## Language
 
 Progress comes in English and Simplified Chinese. To pick one, open the cog in the Progress panel and choose **Display → Language**. **System** follows each device's language and falls back to English for anything other than Simplified Chinese, so Traditional Chinese stays in English for now.
 
 The choice is saved on the Paseo host, so every device connected to it shows the same language. Progress can't follow Paseo's own language setting, because Paseo doesn't share it with plugins. Open dialogs and pills switch as soon as you change it. The **Progress** name and its **Open Progress** and **Settings** entries stay in English.
 
-Progress translates its own labels, not what agents write. Titles, questions, choices, stages, notes, item labels like `Ticket`, file paths and release notes stay as written, and so do error messages from the host. The `paseo-progress` command and the reply you copy for an agent stay in English too.
+Progress translates its own labels, not what agents write. Titles, questions, choices, stages, notes, item labels like `Ticket`, file paths and release notes stay as written, and so do error messages from the host. The `paseo-progress` command and the lines Progress puts around your answer to an agent stay in English too.
 
 ## Where progress is kept
 
@@ -142,7 +150,8 @@ paseo-progress question ask "Row spacing" "Even out the card spacing?" \
   --option "A=Even it out | Cards look balanced" \
   --option "B=Leave it | No change" \
   --recommend A --raised-by "Ticket 01 design review"                   # Asked Q1
-paseo-progress question answer Q1 A --words "Even it out."
+paseo-progress question answer Q1 A --words "Even it out."              # Only for an answer given in chat
+paseo-progress question follow shop-1a2b3c4d/Q3                       # Get the answer to another agent's question
 paseo-progress deliverable add "Browser check screenshots" .scratch/shots/ --ticket T01
 paseo-progress activity add "Saved table matches the design now." --ticket T01
 paseo-progress ticker set "Running the browser check"
@@ -160,7 +169,7 @@ paseo-progress finish "Snapshots ship for all four tables"
 - Several agents can share one run. Each one updates its own tickets, the ones it added or was given, and leaves the others alone. A ticket you add yourself, say from a terminal, is picked up only when you tell an agent to take it.
 - An agent that another agent started reads only its part of a shared run. `show` prints the tickets of its coordinator, an agent labelled `role=coordinator`, and of every agent below that one, the coordinator included. With no coordinator, it prints the tickets of the agent your own session started and of those below it. A ticket belongs to the agents that added or updated it. So an agent with no coordinator doesn't see a ticket that was added for it until it updates that ticket. A script that starts agents can link the two at once, by recording a first update on the ticket with the new agent's id in `PASEO_AGENT_ID`. Stuck items, questions, deliverables, activity and the ticker are cut the same way, the counts are for what is shown, and one line says how many tickets are left out. `show --all`, or `all` in `progress_show`, prints everything. Your own sessions, a terminal and the panel show the whole run, and so does `show` for an agent whose parent Paseo doesn't list. Progress reads the agents from Paseo's `paseo.db`, which Paseo 0.23.0 added; without it `show` prints the whole run.
 - Subagents record their own progress. A Claude Code subagent can call the Progress tools too, and its updates carry its parent chat's agent id. Since Paseo 0.11, an agent waiting on background subagents shows as idle, so only the subagents' updates show the work is still going. The skill has the agent give each subagent its ticket id, and the subagent records its stages and a ticker line on the agent's dashboard.
-- Finished tickets leave a run that several agents share. Once more than one agent has added tickets and work remains, a ticket goes from the dashboard as soon as it is done or skipped, along with its activity, deliverables and answered questions. A ticket with an open question or a flagged blocker stays. One that gets a deliverable after it is finished stays, or comes back, so you can open the deliverable, until the ticket is updated again. Nothing is cleared from a run where one agent added every ticket, or in a repo that saves run history. An agent can still use a cleared ticket's id: a note or activity is recorded with it, and an unfinished status puts it back on the dashboard with its history. `paseo-progress ticket restore T03` brings back a finished one until it is updated again, and `ticket restore --all` brings back all of the run's.
+- Finished tickets leave a run that several agents share. Once more than one agent has added tickets and work remains, a ticket goes from the dashboard as soon as it is done or skipped, along with its activity, deliverables and answered questions. A ticket with an open question, an answer that still has to reach an agent, or a flagged blocker stays. One that gets a deliverable after it is finished stays, or comes back, so you can open the deliverable, until the ticket is updated again. Nothing is cleared from a run where one agent added every ticket, or in a repo that saves run history. An agent can still use a cleared ticket's id: a note or activity is recorded with it, and an unfinished status puts it back on the dashboard with its history. `paseo-progress ticket restore T03` brings back a finished one until it is updated again, and `ticket restore --all` brings back all of the run's.
 - `start` begins a fresh dashboard. Earlier runs stay in the file, without the finished tickets of runs that agents shared. Question references stay unique across runs.
 - `finish "<outcome>"` closes the run once every ticket is done or skipped, no question is open, and nothing is flagged stuck; otherwise it says what is left. The run stays on the dashboard, marked Finished with its outcome, and takes no more updates, so the next agent in the worktree starts a new run instead of adding to it.
 
@@ -182,6 +191,13 @@ The progress file, `progress.jsonl`, holds one JSON event per line, each with a 
 - Stale warnings and overdue times use the daemon host's clock.
 
 ## Changelog
+
+### 1.15.0
+
+- [New] **Answer with one press, in your own words.** A question's options are one list. Press one, change its text if you like, and send. You see which agent gets the answer before you send it, and the agent sees when you changed an option. The Copy buttons are gone.
+- [New] **Agents don't ask twice.** An agent that asks sees what you have answered in the same project and what is open there. It can follow another agent's question and gets the answer too.
+- [Fixed] **Answers arrive.** An answer that couldn't be delivered shows at the top of the panel, with the reason and a **Send again** button. It also goes out when the plugin starts and when the agent opens. An archived agent is opened again when no open agent above it works on the task.
+- [Fixed] **Agents hear how your answer changes their work.** An agent that builds ahead is told to undo what it built when you pick something else.
 
 ### 1.14.8
 

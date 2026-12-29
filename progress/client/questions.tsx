@@ -1,42 +1,18 @@
 import type { PluginWorkspacePanelProps } from "@getpaseo/plugin/client";
-import { copyText, Icon, Markdown, useToast } from "@getpaseo/plugin/client/ui";
+import { Icon, Markdown } from "@getpaseo/plugin/client/ui";
 import React, { useState } from "react";
-import { Text, TextInput, View } from "react-native";
-import type { Question } from "../shared/dashboard";
+import { Text, View } from "react-native";
+import { answerLabel, type Question, unsent } from "../shared/questions";
+import { AnswerForm, AnswerStatus } from "./answer";
 import { AttachmentList, type Attachment, questionAttachments } from "./attachments";
 import { PressableRow } from "./row";
 import { ShowMoreRow, usePaged } from "./show-more";
-import { PressScale } from "./motion";
 import { StackedDialog } from "./dialog-stack";
-import { raised } from "./surfaces";
 import { When } from "./when";
 import { useProgressLanguage } from "./language";
 
 type Colors = PluginWorkspacePanelProps["theme"]["colors"];
 
-export function replyPrefix(question: Pick<Question, "id" | "title">): string {
-  return `${question.id} (${question.title}): `;
-}
-
-// What the Copy button on an option puts on the clipboard, ready to paste.
-export function replyWithChoice(question: Pick<Question, "id" | "title">, letter: string): string {
-  return `${replyPrefix(question)}${letter}`;
-}
-
-export function useCopy() {
-  const { messages: m } = useProgressLanguage();
-  const toast = useToast();
-  return async function copy(question: Question, letter?: string) {
-    try {
-      await copyText(letter ? replyWithChoice(question, letter) : replyPrefix(question));
-      toast.show(letter ? m.copiedChoice(question.id, letter) : m.copiedQuestion(question.id), { variant: "success" });
-    } catch {
-      toast.error(m.copyFailure);
-    }
-  };
-}
-
-// Questions waiting on the user. They sit at the top of the panel.
 // Where a question's attachments open: the panel's workspace, and its browser.
 export interface AttachmentContext {
   workspaceId: string;
@@ -44,6 +20,8 @@ export interface AttachmentContext {
   navigation?: PluginWorkspacePanelProps["navigation"];
 }
 
+// Questions waiting on the user, and answers that still have to reach an agent.
+// They sit at the top of the panel.
 export function QuestionsSection({
   colors,
   questions,
@@ -60,7 +38,7 @@ export function QuestionsSection({
 }) {
   const { messages: m } = useProgressLanguage();
   const [openId, setOpenId] = useState<string | null>(null);
-  const copy = useCopy();
+  const undelivered = answered.filter((question) => unsent(question).length);
   return (
     <View style={{ margin: 12, marginBottom: 0, borderWidth: 1, borderColor: colors.accent, borderRadius: 6, overflow: "hidden" }}>
       <View
@@ -79,21 +57,16 @@ export function QuestionsSection({
         <Text accessibilityRole="header" style={{ color: colors.foreground, fontSize: 13, lineHeight: 18, fontWeight: "600" }}>
           {m.questions}
         </Text>
-        <View
-          style={{ borderWidth: 1, borderColor: colors.accent, backgroundColor: colors.accent, borderRadius: 999, paddingHorizontal: 8, paddingVertical: 1 }}
-        >
-          <Text style={{ color: colors.accentForeground, fontSize: 11, lineHeight: 16 }}>{m.waitingCount(questions.length)}</Text>
-        </View>
+        {questions.length ? (
+          <View
+            style={{ borderWidth: 1, borderColor: colors.accent, backgroundColor: colors.accent, borderRadius: 999, paddingHorizontal: 8, paddingVertical: 1 }}
+          >
+            <Text style={{ color: colors.accentForeground, fontSize: 11, lineHeight: 16 }}>{m.waitingCount(questions.length)}</Text>
+          </View>
+        ) : null}
       </View>
-      {questions.map((question, index) => (
-        <QuestionRow
-          key={question.id}
-          colors={colors}
-          question={question}
-          first={index === 0}
-          onOpen={() => setOpenId(question.id)}
-          onCopy={() => void copy(question)}
-        />
+      {[...questions, ...undelivered].map((question, index) => (
+        <QuestionRow key={question.id} colors={colors} question={question} first={index === 0} onOpen={() => setOpenId(question.id)} />
       ))}
       <StackedDialog
         colors={colors}
@@ -117,7 +90,7 @@ export function AnsweredQuestionsList({ colors, questions, now, context }: { col
     <View>
       {paged.shown.map((question, index) => {
         const answer = question.answer!;
-        const chosen = question.options.find((option) => option.letter === answer.choice);
+        const label = answerLabel(question);
         return (
           <View key={question.id} style={{ borderTopWidth: index ? 1 : 0, borderTopColor: colors.border }}>
             <PressableRow
@@ -146,7 +119,7 @@ export function AnsweredQuestionsList({ colors, questions, now, context }: { col
                 {question.title}
                 {"  "}
                 <Text style={{ color: colors.statusSuccess, fontWeight: "600" }}>{answer.choice}</Text>
-                {chosen ? <Text style={{ color: colors.foreground }}> {chosen.label}</Text> : null}
+                {label ? <Text style={{ color: colors.foreground }}> {label}</Text> : null}
               </Text>
               <Icon name="ChevronRight" size={14} color={colors.foregroundMuted} />
             </PressableRow>
@@ -172,10 +145,11 @@ function AnswerSummary({ colors, question, now }: { colors: Colors; question: Qu
   const chosen = question.options.find((option) => option.letter === answer.choice);
   return (
     <View style={{ gap: 2 }}>
-      <Text style={{ color: colors.foreground, fontSize: 13, lineHeight: 19 }}>
+      <Text selectable style={{ color: colors.foreground, fontSize: 13, lineHeight: 19 }}>
         <Text style={{ color: colors.statusSuccess, fontWeight: "600" }}>{answer.choice}</Text>
         {chosen ? ` ${chosen.label}.` : ""}
-        {answer.words ? <Text style={{ color: colors.foregroundMuted }}> “{answer.words}”</Text> : null}
+        {answer.edited ? ` ${m.optionChangedTo}` : null}
+        {answer.words ? <Text style={{ color: answer.edited ? colors.foreground : colors.foregroundMuted }}> “{answer.words}”</Text> : null}
         <Text style={{ color: colors.foregroundMuted }}>{answer.changedCourse ? m.changedCourse : ""}</Text>
       </Text>
       <Text style={{ color: colors.foregroundMuted, fontSize: 11, lineHeight: 16 }}>
@@ -187,38 +161,33 @@ function AnswerSummary({ colors, question, now }: { colors: Colors; question: Qu
   );
 }
 
-function QuestionRow({ colors, question, first, onOpen, onCopy }: { colors: Colors; question: Question; first: boolean; onOpen(): void; onCopy(): void }) {
+function QuestionRow({ colors, question, first, onOpen }: { colors: Colors; question: Question; first: boolean; onOpen(): void }) {
   const { messages: m } = useProgressLanguage();
+  const failed = question.deliveries.some((delivery) => delivery.state === "failed");
   return (
-    <View style={{ flexDirection: "row", gap: 8, paddingHorizontal: 10, paddingVertical: 10, borderTopWidth: first ? 0 : 1, borderTopColor: colors.border }}>
-      <PressScale
-        accessibilityRole="button"
-        accessibilityLabel={m.copyQuestion(question.id)}
-        onPress={onCopy}
-        hitSlop={6}
-        outerStyle={{ alignSelf: "flex-start", marginTop: 1 }}
-        style={({ pressed }) => ({
-          // One width for every id, so the questions beside them start on one edge.
-          minWidth: 34,
-          alignItems: "center",
-          paddingHorizontal: 6,
-          borderRadius: 999,
-          backgroundColor: pressed ? colors.surface2 : colors.surface1,
-          ...raised(colors),
-        })}
-      >
-        <Text style={{ color: colors.foreground, fontSize: 13, lineHeight: 17, fontWeight: "600" }}>{question.id}</Text>
-      </PressScale>
+    <View style={{ borderTopWidth: first ? 0 : 1, borderTopColor: colors.border }}>
       <PressableRow
         colors={colors}
         accessibilityRole="button"
         accessibilityLabel={m.questionChoices(question.id)}
         onPress={onOpen}
-        style={{ flex: 1, minWidth: 0, flexDirection: "row", alignItems: "flex-start", gap: 8, borderRadius: 4, margin: -4, padding: 4 }}
+        style={{ flexDirection: "row", alignItems: "flex-start", gap: 8, paddingHorizontal: 10, paddingVertical: 10 }}
       >
+        <Text
+          numberOfLines={1}
+          style={{ minWidth: 26, flexShrink: 0, color: colors.foreground, fontSize: 13, lineHeight: 19, fontWeight: "600", fontVariant: ["tabular-nums"] }}
+        >
+          {question.id}
+        </Text>
         <View style={{ flex: 1, minWidth: 0, gap: 2 }}>
           <Text style={{ color: colors.foreground, fontSize: 13, lineHeight: 19 }}>{question.question}</Text>
-          <QuestionState colors={colors} question={question} />
+          {question.answer ? (
+            <Text style={{ color: failed ? colors.statusDanger : colors.foregroundMuted, fontSize: 12, lineHeight: 17 }}>
+              {failed ? m.answerUndelivered : m.answerOnItsWay}
+            </Text>
+          ) : (
+            <QuestionState colors={colors} question={question} />
+          )}
         </View>
         {/* Optical: centers the 14px chevron on the 19px first line. */}
         <View style={{ paddingTop: 2.5 }}>
@@ -235,18 +204,16 @@ export function QuestionView({
   question,
   now,
   root,
-  onCopy,
-  onAnswer,
+  onAnswered,
   onOpenAttachment,
   children,
 }: {
   colors: Colors;
   question: Question;
   now: number;
-  // The worktree root the attachments' paths are relative to.
+  // The root of the worktree it was asked in, which the attachments' paths are relative to.
   root: string;
-  onCopy(letter: string): void;
-  onAnswer?(choice: string, words?: string): Promise<void>;
+  onAnswered?(): void;
   onOpenAttachment(attachment: Attachment, group: Attachment[]): void;
   children?: React.ReactNode;
 }) {
@@ -257,16 +224,7 @@ export function QuestionView({
         {!question.answer ? <QuestionState colors={colors} question={question} /> : null}
       </View>
       {question.answer ? <AnswerSummary colors={colors} question={question} now={now} /> : null}
-      <QuestionDetail
-        colors={colors}
-        question={question}
-        now={now}
-        root={root}
-        onSurface1
-        onCopy={onCopy}
-        onAnswer={onAnswer}
-        onOpenAttachment={onOpenAttachment}
-      />
+      <QuestionDetail colors={colors} question={question} now={now} root={root} onAnswered={onAnswered} onOpenAttachment={onOpenAttachment} />
       {children}
     </View>
   );
@@ -314,81 +272,32 @@ export function QuestionState({ colors, question }: { colors: Colors; question: 
   );
 }
 
-// `onSurface1` when drawn on a surface1 background (Paseo's dialogs), so the
-// Copy buttons still stand off it.
 export function QuestionDetail({
   colors,
   question,
   now,
   root,
-  onCopy,
-  onAnswer,
+  onAnswered,
   onOpenAttachment,
-  onSurface1 = false,
 }: {
   colors: Colors;
   question: Question;
   now: number;
   root: string;
-  onCopy(letter: string): void;
-  onAnswer?(choice: string, words?: string): Promise<void>;
+  onAnswered?(): void;
   onOpenAttachment(attachment: Attachment, group: Attachment[]): void;
-  onSurface1?: boolean;
 }) {
   const { messages: m } = useProgressLanguage();
-  const button = onSurface1 ? { rest: colors.surface2, pressed: colors.surface1 } : { rest: colors.surface1, pressed: colors.surface2 };
   return (
     <View style={{ gap: 8, paddingTop: 2 }}>
-      {!question.answer && onAnswer ? <AnswerEditor colors={colors} question={question} onAnswer={onAnswer} /> : null}
-      {question.options.map((option) => {
-        const recommended = option.letter === question.recommended;
-        // Once answered, the border marks the choice made; before that, the agent's recommendation.
-        const chosen = question.answer?.choice === option.letter;
-        const borderColor = question.answer ? (chosen ? colors.statusSuccess : colors.border) : recommended ? colors.accent : colors.border;
-        const settled = Boolean(question.answer);
-        return (
-          <View
-            key={option.letter}
-            style={{ flexDirection: "row", alignItems: "flex-start", gap: 8, padding: 8, borderRadius: 12, borderWidth: 1, borderColor }}
-          >
-            <Text style={{ color: colors.foreground, fontSize: 13, lineHeight: 18, fontWeight: "600", width: 14 }}>{option.letter}</Text>
-            <View style={{ flex: 1, gap: 2 }}>
-              <Text selectable style={{ color: colors.foreground, fontSize: 13, lineHeight: 18 }}>
-                {option.label}
-                {chosen ? <Text style={{ color: colors.statusSuccess }}>{"  " + m.yourAnswer}</Text> : null}
-                {recommended ? <Text style={{ color: settled ? colors.foregroundMuted : colors.accent }}>{"  " + m.recommended}</Text> : null}
-              </Text>
-              {option.consequence ? (
-                <Text selectable style={{ color: colors.foregroundMuted, fontSize: 12, lineHeight: 17 }}>
-                  {option.consequence}
-                </Text>
-              ) : null}
-            </View>
-            {!question.answer && !onAnswer ? (
-              <PressScale
-                accessibilityRole="button"
-                accessibilityLabel={m.copyChoiceForAgent(question.id, option.letter)}
-                onPress={() => onCopy(option.letter)}
-                hitSlop={4}
-                style={({ pressed }) => ({
-                  flexDirection: "row",
-                  alignItems: "center",
-                  gap: 4,
-                  paddingLeft: 6,
-                  paddingRight: 8,
-                  paddingVertical: 3,
-                  borderRadius: 4,
-                  ...raised(colors),
-                  backgroundColor: pressed ? button.pressed : button.rest,
-                })}
-              >
-                <Icon name="Copy" size={12} color={colors.foreground} />
-                <Text style={{ color: colors.foreground, fontSize: 12, lineHeight: 16 }}>{m.copyChoice(question.id, option.letter)}</Text>
-              </PressScale>
-            ) : null}
-          </View>
-        );
-      })}
+      {question.answer ? (
+        <>
+          {question.answer.recipients.length ? <AnswerStatus colors={colors} question={question} directory={root} /> : null}
+          <SettledOptions colors={colors} question={question} />
+        </>
+      ) : (
+        <AnswerForm key={question.id} colors={colors} question={question} directory={root} onAnswered={onAnswered} />
+      )}
       {question.background ? <Markdown>{question.background}</Markdown> : null}
       <AttachmentList colors={colors} attachments={questionAttachments(question)} root={root} onOpen={onOpenAttachment} />
       <Text style={{ color: colors.foregroundMuted, fontSize: 11, lineHeight: 16 }}>
@@ -400,90 +309,37 @@ export function QuestionDetail({
   );
 }
 
-function AnswerEditor({ colors, question, onAnswer }: { colors: Colors; question: Question; onAnswer(choice: string, words?: string): Promise<void> }) {
+function SettledOptions({ colors, question }: { colors: Colors; question: Question }) {
   const { messages: m } = useProgressLanguage();
-  const recommended = question.options.find((option) => option.letter === question.recommended);
-  const [choice, setChoice] = useState(question.recommended || recommended?.letter || "");
-  const [words, setWords] = useState(recommended?.label ?? (question.options.length ? "" : question.recommended));
-  const [sending, setSending] = useState(false);
-  const toast = useToast();
-  const send = async () => {
-    const selected = choice.trim() || words.trim();
-    if (!selected || sending) return;
-    setSending(true);
-    try {
-      await onAnswer(selected, words.trim() || undefined);
-      toast.show(m.answerSent, { variant: "success" });
-    } catch (error) {
-      toast.error(error instanceof Error ? error.message : m.answerFailure);
-      setSending(false);
-    }
-  };
-  return (
-    <View style={{ gap: 8, padding: 8, borderRadius: 8, backgroundColor: colors.surface1 }}>
-      <TextInput
-        accessibilityLabel={m.answerInput}
-        multiline
-        value={words}
-        onChangeText={setWords}
-        placeholder={m.answerPlaceholder}
-        placeholderTextColor={colors.foregroundMuted}
+  return question.options.map((option) => {
+    const chosen = question.answer?.choice === option.letter;
+    return (
+      <View
+        key={option.letter}
         style={{
-          color: colors.foreground,
-          fontSize: 13,
-          lineHeight: 18,
-          minHeight: 38,
-          padding: 6,
+          flexDirection: "row",
+          alignItems: "flex-start",
+          gap: 8,
+          padding: 8,
+          borderRadius: 12,
           borderWidth: 1,
-          borderColor: colors.border,
-          borderRadius: 4,
+          borderColor: chosen ? colors.statusSuccess : colors.border,
         }}
-      />
-      <View style={{ flexDirection: "row", alignItems: "center", gap: 8 }}>
-        <Text style={{ flex: 1, color: colors.foregroundMuted, fontSize: 12, lineHeight: 17 }}>
-          {choice ? `${choice}${recommended?.label ? ` · ${recommended.label}` : ""}` : ""}
-        </Text>
-        <PressScale
-          accessibilityRole="button"
-          accessibilityLabel={m.sendAnswer}
-          disabled={(!choice.trim() && !words.trim()) || sending}
-          onPress={() => void send()}
-          style={({ pressed }) => ({
-            paddingHorizontal: 10,
-            paddingVertical: 6,
-            borderRadius: 4,
-            backgroundColor: pressed ? colors.accent : colors.surface2,
-            opacity: (!choice.trim() && !words.trim()) || sending ? 0.5 : 1,
-          })}
-        >
-          <Text style={{ color: colors.foreground, fontSize: 12, lineHeight: 16, fontWeight: "600" }}>{sending ? m.sendingAnswer : m.sendAnswer}</Text>
-        </PressScale>
-      </View>
-      {question.options.length ? (
-        <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 6 }}>
-          {question.options.map((option) => (
-            <PressScale
-              key={option.letter}
-              accessibilityRole="button"
-              accessibilityLabel={`${option.letter} ${option.label}`}
-              onPress={() => {
-                setChoice(option.letter);
-                setWords(option.label);
-              }}
-              style={({ pressed }) => ({
-                paddingHorizontal: 8,
-                paddingVertical: 4,
-                borderRadius: 999,
-                borderWidth: 1,
-                borderColor: choice === option.letter ? colors.accent : colors.border,
-                backgroundColor: pressed ? colors.surface2 : "transparent",
-              })}
-            >
-              <Text style={{ color: colors.foreground, fontSize: 12, lineHeight: 16 }}>{option.letter}</Text>
-            </PressScale>
-          ))}
+      >
+        <Text style={{ color: colors.foreground, fontSize: 13, lineHeight: 18, fontWeight: "600", width: 14 }}>{option.letter}</Text>
+        <View style={{ flex: 1, gap: 2 }}>
+          <Text selectable style={{ color: colors.foreground, fontSize: 13, lineHeight: 18 }}>
+            {option.label}
+            {chosen ? <Text style={{ color: colors.statusSuccess }}>{"  " + m.yourAnswer}</Text> : null}
+            {option.letter === question.recommended ? <Text style={{ color: colors.foregroundMuted }}>{"  " + m.recommended}</Text> : null}
+          </Text>
+          {option.consequence ? (
+            <Text selectable style={{ color: colors.foregroundMuted, fontSize: 12, lineHeight: 17 }}>
+              {option.consequence}
+            </Text>
+          ) : null}
         </View>
-      ) : null}
-    </View>
-  );
+      </View>
+    );
+  });
 }

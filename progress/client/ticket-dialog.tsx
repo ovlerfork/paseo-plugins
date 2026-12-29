@@ -3,6 +3,7 @@ import { Icon } from "@getpaseo/plugin/client/ui";
 import React, { useState } from "react";
 import { Text, View } from "react-native";
 import type { Dashboard, Liveness, Ticket } from "../shared/dashboard";
+import { answerLabel } from "../shared/questions";
 import { formatClientMinutes, formatClientTimeOfDay, formatClientWorkDone, timelineLabel } from "./i18n";
 import { type Link, ticketStory, type TimelineStep } from "../shared/ticket-story";
 import { type Attachment, AttachmentList, deliverableAttachment, ticketSourceAttachment } from "./attachments";
@@ -167,7 +168,7 @@ export function TicketStoryView({
             content: (
               <View>
                 {story.questions.map((question) => {
-                  const chosen = question.answer ? question.options.find((option) => option.letter === question.answer!.choice) : undefined;
+                  const label = answerLabel(question);
                   return (
                     <PressableRow
                       key={question.id}
@@ -191,7 +192,7 @@ export function TicketStoryView({
                         {question.answer ? (
                           <Text style={{ color: colors.foregroundMuted, fontSize: 12, lineHeight: 17 }}>
                             {m.answered} <Text style={{ color: colors.statusSuccess, fontWeight: "600" }}>{question.answer.choice}</Text>
-                            {chosen ? <Text style={{ color: colors.foreground }}>: {chosen.label}</Text> : null}
+                            {label ? <Text style={{ color: colors.foreground }}>: {label}</Text> : null}
                           </Text>
                         ) : (
                           <QuestionState colors={colors} question={question} />

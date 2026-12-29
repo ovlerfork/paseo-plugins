@@ -30,6 +30,7 @@ export interface AgentRecord {
   // The agent that started it. None for the user's own sessions.
   parentId: string | null;
   workspaceId: string | null;
+  cwd: string | null;
   archived: boolean;
 }
 
@@ -45,14 +46,23 @@ export function readAgents(ids: Iterable<string>): Map<string, AgentRecord> {
     for (const id of wanted) {
       const row = query.get(id);
       if (!row?.record) continue;
-      const { title, labels, workspaceId, archivedAt } = JSON.parse(row.record) as {
+      const { title, labels, workspaceId, cwd, archivedAt } = JSON.parse(row.record) as {
         title?: string | null;
         labels?: Labels | null;
         workspaceId?: string | null;
+        cwd?: string | null;
         archivedAt?: string | null;
       };
       const parentId = labels?.[PARENT_LABEL] || null;
-      found.set(id, { id, title: title ?? null, role: labels?.role ?? null, parentId, workspaceId: workspaceId ?? null, archived: Boolean(archivedAt) });
+      found.set(id, {
+        id,
+        title: title ?? null,
+        role: labels?.role ?? null,
+        parentId,
+        workspaceId: workspaceId ?? null,
+        cwd: cwd ?? null,
+        archived: Boolean(archivedAt),
+      });
       if (parentId) wanted.add(parentId);
     }
     return found;

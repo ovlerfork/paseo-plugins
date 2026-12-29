@@ -7,6 +7,7 @@ import { access, readdir, readFile, stat } from "node:fs/promises";
 import { join } from "node:path";
 import { EMPTY_DASHBOARD, latestRun, parseProgress, reduceProgress, type Dashboard, type NextIds, type ParsedLine, type Ticket } from "../shared/dashboard.ts";
 import { EVENT_VERSION, eventSchema, PANEL_OPENED_NAME, PROGRESS_FILE_NAME, type ProgressEvent } from "../shared/events.ts";
+import { reduceQuestions, type Question } from "../shared/questions.ts";
 import { CLEARED_NAME, clearedFileName, clearedTicketLines, clearText, heldIdLines, withLinesBack } from "./cleared.ts";
 import { withLock } from "./lock.ts";
 import { appendFileIn, makeFolder, writeFileIn } from "./system.ts";
@@ -61,6 +62,21 @@ export async function readProgress(directory: string, now = new Date()): Promise
 export async function readRun(directory: string): Promise<ProgressEvent[]> {
   const parsed = await readParsed(directory);
   return latestRun(parsed?.events ?? []).map(({ event }) => event);
+}
+
+// The questions of every run in the file.
+export async function readQuestions(directory: string): Promise<Question[]> {
+  const parsed = await readParsed(directory);
+  return [...reduceQuestions((parsed?.events ?? []).map(({ event }) => event)).values()];
+}
+
+// The same, with those cleared along with a finished ticket.
+export async function readAllQuestions(directory: string): Promise<Question[]> {
+  const files = (await readdir(directory)).filter((name) => CLEARED_NAME.test(name));
+  const cleared = files.flatMap((name) => parseProgress(readClearedSync(directory, name)).events.map(({ event }) => event));
+  const questions = reduceQuestions(cleared);
+  for (const question of await readQuestions(directory)) questions.set(question.id, question);
+  return [...questions.values()];
 }
 
 // Appends what `write` builds from the file as it is now. Commands

@@ -94,13 +94,6 @@ test("an unchanged reply keeps the dashboard the panel already has", async () =>
   assert.equal(sent[0].since, "v1");
 });
 
-test("tapping a question reference copies it in the reply format", () => {
-  const h = clientHarness(directory, { "@getpaseo/plugin/client/ui": {} });
-  const { replyPrefix, replyWithChoice } = h.load("client/questions.tsx");
-  assert.equal(replyPrefix({ id: "Q7", title: "Row spacing" }), "Q7 (Row spacing): ");
-  assert.equal(replyWithChoice({ id: "Q7", title: "Row spacing" }, "B"), "Q7 (Row spacing): B", "an option's Copy button adds its letter");
-});
-
 function attentionWith(questions: number, stuck: number, run: { open?: boolean; panelOpened?: boolean } = {}) {
   return { configured: true, questions, stuck, run: run.open ? "ticketsLeft" : "closed", panelOpened: run.panelOpened ?? false };
 }

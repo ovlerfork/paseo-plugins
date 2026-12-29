@@ -27,6 +27,7 @@ import {
   type Ticket,
 } from "../shared/dashboard";
 import type { TicketStatus } from "../shared/events";
+import { unsent } from "../shared/questions";
 import { minutesSince } from "../shared/format";
 import { clientHeadline, formatClientMinutes, formatClientWorkDone } from "./i18n";
 import { markPanelOpened } from "../shared/rpc";
@@ -232,6 +233,7 @@ function DashboardView({
   const { messages: m, locale } = useProgressLanguage();
   const headline = clientHeadline(locale, dashboard);
   const now = useNow(15_000);
+  const needsAnswering = dashboard.questions.open.length > 0 || dashboard.questions.answered.some((question) => unsent(question).length);
   const hasHistory = dashboard.activity.length + dashboard.questions.answered.length + dashboard.deliverables.length > 0;
   const liveness = livenessOf(dashboard, agentRunning);
   const statusLine = statusLineState(dashboard, liveness);
@@ -334,8 +336,8 @@ function DashboardView({
         style={{ flexDirection: wide ? "row" : "column", alignItems: "flex-start" }}
       >
         <View style={{ flex: wide ? 3 : undefined, alignSelf: "stretch", minWidth: 0 }}>
-          <Presence show={dashboard.questions.open.length > 0} order={3}>
-            {dashboard.questions.open.length ? (
+          <Presence show={needsAnswering} order={3}>
+            {needsAnswering ? (
               <QuestionsSection
                 colors={colors}
                 questions={dashboard.questions.open}

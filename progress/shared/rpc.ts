@@ -44,26 +44,34 @@ export const getAttention = defineRpc({
   output: z.custom<AttentionResult>(),
 });
 
-// Records an answer and sends it straight to the agent that asked the question.
-// The server records the answer before attempting delivery, so a transient
-// Paseo failure cannot lose the user's decision.
+// An agent that waits for a question's answer. `receiver` is the one that gets
+// it: another when the agent is archived, null when there is none. `reopens`:
+// sending opens the archived agent again.
+const addressee = z.object({
+  agentId: z.string(),
+  title: z.string().nullable(),
+  receiver: z.object({ id: z.string(), title: z.string().nullable() }).nullable(),
+  reopens: z.boolean(),
+  state: z.enum(["due", "sent", "failed"]),
+  error: z.string().optional(),
+});
+export type Addressee = z.infer<typeof addressee>;
+
+// `directory` is any folder of the worktree the question was asked in.
+const questionRef = z.object({ directory: z.string().min(1), id: z.string().min(1) });
+
+export const getAddressees = defineRpc({ name: "progress.question.addressees", input: questionRef, output: z.array(addressee) });
+
+// Records the answer, then sends it to every agent that waits for it.
+// `choice` is the letter of the option the user pressed, and `text` what they
+// sent: the option's own label, or what they made of it.
 export const answerQuestion = defineRpc({
   name: "progress.question.answer",
-  input: z.object({
-    workspaceId: z.string().min(1),
-    workspaceDirectory: z.string().min(1),
-    id: z.string().min(1),
-    choice: z.string().trim().min(1),
-    words: z.string().trim().optional(),
-  }),
-  output: z.object({
-    questionId: z.string(),
-    answerId: z.string(),
-    target: z.string().optional(),
-    state: z.enum(["sent", "failed", "unavailable"]),
-    error: z.string().optional(),
-  }),
+  input: questionRef.extend({ choice: z.string().optional(), text: z.string().trim().min(1) }),
+  output: z.array(addressee),
 });
+
+export const sendAnswerAgain = defineRpc({ name: "progress.question.send-again", input: questionRef, output: z.array(addressee) });
 
 // Records that the Progress panel was opened, so the "Progress" pill goes away for good.
 export const markPanelOpened = defineRpc({

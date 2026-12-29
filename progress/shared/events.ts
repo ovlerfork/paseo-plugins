@@ -25,10 +25,6 @@ export const questionOptionSchema = z.object({
 });
 export type QuestionOption = z.infer<typeof questionOptionSchema>;
 
-export const QUESTION_DELIVERY_STATES = ["pending", "sent", "failed", "unavailable"] as const;
-export const questionDeliveryStateSchema = z.enum(QUESTION_DELIVERY_STATES);
-export type QuestionDeliveryState = z.infer<typeof questionDeliveryStateSchema>;
-
 const httpUrl = z.url().refine((value) => /^https?:\/\//i.test(value), "Use an HTTP or HTTPS URL");
 
 // Something attached to a question: a local path or a web link.
@@ -113,23 +109,30 @@ export const eventSchema = z.discriminatedUnion("type", [
     ...base,
     type: z.literal("question.answer"),
     id: text,
+    // An option's letter, or the user's own answer.
     choice: text,
     // The user's own words, quoted under the answer.
     words: text.optional(),
+    // True when the user picked the option and then changed its text: `words` is the answer.
+    edited: z.boolean().optional(),
     // True when the agent had to undo work built on another option.
     changedCourse: z.boolean().optional(),
-    answerId: text.optional(),
+    // The agents Progress sends the answer to.
     recipients: z.array(text).optional(),
   }),
+  // The agent in `by` wants the answer to this question too.
+  z.object({ ...base, type: z.literal("question.follow"), id: text }),
+  // One try to send the answer to one of its recipients. `target` is the agent
+  // it went to: another one when the recipient is archived. None when nobody
+  // is left. A recipient without a line like this was never sent the answer.
   z.object({
     ...base,
     type: z.literal("question.delivery"),
     id: text,
-    question: text,
-    target: text,
-    messageId: text,
-    state: questionDeliveryStateSchema,
-    attempts: z.number().int().nonnegative().optional(),
+    recipient: text,
+    target: text.optional(),
+    messageId: text.optional(),
+    state: z.enum(["sent", "failed"]),
     error: text.optional(),
   }),
   z.object({

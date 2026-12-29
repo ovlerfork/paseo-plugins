@@ -3,7 +3,7 @@
 // one folder per worktree, so git never sees them and nothing needs hiding.
 // Only runs the user asks to save are written into the repo, one file per run.
 import { createHash } from "node:crypto";
-import { existsSync, realpathSync } from "node:fs";
+import { existsSync, readFileSync, realpathSync } from "node:fs";
 import { readdir, readFile, realpath, stat } from "node:fs/promises";
 import { homedir } from "node:os";
 import { basename, join, normalize, resolve } from "node:path";
@@ -48,10 +48,36 @@ function folderName(root: string): string {
 
 // The worktree a folder here belongs to. The folder's own name only has a hash of it.
 const ROOT_NAME = "root";
+// The repository of that worktree, which can't be looked up once the worktree is removed.
+const REPOSITORY_NAME = "repository";
 
 export async function rememberRoot(directory: string, root: string): Promise<void> {
   const real = await realpath(root);
-  if ((await readFile(join(directory, ROOT_NAME), "utf8").catch(() => "")) !== real) await writeFileIn(directory, ROOT_NAME, real, { atomic: true });
+  await remember(directory, ROOT_NAME, real);
+  await remember(directory, REPOSITORY_NAME, repositoryOf(real));
+}
+
+async function remember(directory: string, name: string, value: string): Promise<void> {
+  if ((await readFile(join(directory, name), "utf8").catch(() => "")) !== value) await writeFileIn(directory, name, value, { atomic: true });
+}
+
+// The .git folder all worktrees of a repository share, read without running git.
+// Outside git, the folder itself.
+export function repositoryOf(root: string): string {
+  if (!hasGitEntry(root)) return root;
+  const entry = join(root, ".git");
+  const linked = /^gitdir:\s*(.+)$/m.exec(readIfThere(entry))?.[1];
+  const own = linked ? resolve(root, linked) : entry;
+  const shared = readIfThere(join(own, "commondir"));
+  return shared ? resolve(own, shared) : own;
+}
+
+function readIfThere(file: string): string {
+  try {
+    return readFileSync(file, "utf8").trim();
+  } catch {
+    return "";
+  }
 }
 
 // Every worktree with progress on this computer. Those that were removed since are left out.
@@ -66,6 +92,20 @@ export async function listBoards(home = homedir()): Promise<Array<{ root: string
 }
 
 const REMOVED_FOLDER = "removed-worktrees";
+
+// The folders of every worktree of the same repository, those removed since included.
+export async function projectFolders(root: string, home = homedir()): Promise<string[]> {
+  const repository = repositoryOf(await realpath(root));
+  const removed = join(stateRoot(home), REMOVED_FOLDER);
+  const own = (await listBoards(home)).filter((board) => repositoryOf(board.root) === repository).map((board) => board.directory);
+  const gone = await Promise.all(
+    (await foldersIn(removed)).map(async (name) => {
+      const directory = join(removed, name);
+      return (await readFile(join(directory, REPOSITORY_NAME), "utf8").catch(() => "")) === repository ? [directory] : [];
+    }),
+  );
+  return [...own, ...gone.flat()];
+}
 
 // Moves the folders of worktrees that Paseo made and has since removed into
 // one folder beside the others. Paseo keeps worktrees at

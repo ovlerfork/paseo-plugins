@@ -3,6 +3,7 @@
 // back in. progress-file.ts does the reading and writing.
 import { isSettled, reduceProgress, type ParsedLine } from "../shared/dashboard.ts";
 import { EVENT_VERSION, type ProgressEvent } from "../shared/events.ts";
+import { unsent } from "../shared/questions.ts";
 
 export const CLEARED_NAME = /^cleared-.+\.jsonl$/;
 
@@ -118,7 +119,7 @@ function hasNewDeliverable(own: ParsedLine[], deliverables: Set<string>): boolea
 
 // The lines of the run's finished tickets and of its removed items. None when
 // one agent added every ticket: that list is the record of its own work. An
-// open question or a flagged blocker keeps its ticket, and a restore or a new
+// open question, an answer still to be sent or a flagged blocker keeps its ticket, and a restore or a new
 // deliverable keeps it until it is updated again.
 function linesToClear(
   run: ParsedLine[],
@@ -131,6 +132,7 @@ function linesToClear(
   if (current && (dashboard.run?.finished || dashboard.tickets.every(isSettled))) return [];
   const held = new Set([
     ...dashboard.questions.open.map((question) => question.ticketId),
+    ...dashboard.questions.answered.flatMap((question) => (unsent(question).length ? [question.ticketId] : [])),
     ...dashboard.stuck.flatMap((item) => (item.kind === "manual" ? [item.ticketId] : [])),
   ]);
   const lines = linesByTicket(run);

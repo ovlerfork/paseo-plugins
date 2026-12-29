@@ -3,8 +3,10 @@ import { handleGetAttention, handleGetDashboard, handleListFolders, handleMarkPa
 import { handleInstallLauncher, handleLauncherStatus } from "./server/launcher";
 import { handleCanOpenOnHost, handleOpenDeliverable, handlePreviewDeliverable, handleReadDeliverablePiece } from "./server/open";
 import { mirrorQuestionMode } from "./server/question-mode";
-import { handleAnswerQuestion, retryPendingQuestionDeliveries } from "./server/questions";
+import { handleAnswerQuestion, handleGetAddressees, handleSendAnswerAgain, sendWhatFailedTo, startSendingAnswers } from "./server/questions";
 import { handleInstallSkill, handleReadSkill, handleSkillStatus, repairSkill } from "./server/skill";
+import { stateRoot } from "./server/store";
+import { makeFolder } from "./server/system";
 import { attachProgressTools, handleToolsStatus } from "./server/tool";
 import { handleDismissWhatsNew, handleGetWhatsNew } from "./server/whats-new";
 import {
@@ -12,6 +14,7 @@ import {
   dismissWhatsNew,
   getAttention,
   answerQuestion,
+  getAddressees,
   getDashboard,
   getLauncherStatus,
   getSkillStatus,
@@ -25,14 +28,17 @@ import {
   openDeliverable,
   previewDeliverable,
   readDeliverablePiece,
+  sendAnswerAgain,
   setHistoryFolder,
 } from "./shared/rpc";
 import { displaySettings, questionSettings } from "./shared/settings";
 
-export default function contribute(server: PluginServerContext) {
+export default async function contribute(server: PluginServerContext) {
   server.handle(getDashboard, handleGetDashboard);
   server.handle(getAttention, handleGetAttention);
   server.handle(answerQuestion, handleAnswerQuestion);
+  server.handle(getAddressees, handleGetAddressees);
+  server.handle(sendAnswerAgain, handleSendAnswerAgain);
   server.handle(markPanelOpened, handleMarkPanelOpened);
   server.handle(getLauncherStatus, handleLauncherStatus);
   server.handle(installLauncher, handleInstallLauncher);
@@ -51,10 +57,18 @@ export default function contribute(server: PluginServerContext) {
   // Settles a new install before any panel opens. Opening one makes a
   // worktree folder, which would look like an earlier version's.
   void handleGetWhatsNew().catch(() => {});
-  void retryPendingQuestionDeliveries(server.paseo).catch(() => {});
   void repairSkill();
   attachProgressTools(server);
   server.registerSettings(displaySettings);
   const mirror = mirrorQuestionMode(server.registerSettings(questionSettings));
-  return mirror.stop;
+  await makeFolder(stateRoot());
+  const stopSending = startSendingAnswers(server.paseo);
+  // Not awaited: the agent opens only once this returns.
+  server.addHook("agent.open.before", async ({ request }) => {
+    if (request.purpose === "interactive") sendWhatFailedTo(server.paseo, request.agentId);
+  });
+  return async () => {
+    stopSending();
+    await mirror.stop();
+  };
 }

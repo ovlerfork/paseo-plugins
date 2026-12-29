@@ -68,7 +68,7 @@ paseo plugin add npm:@stevecastaneda/paseo-history
 
 ## progress
 
-A live dashboard for long agent jobs, one per worktree. Agents record tickets, stages, questions, deliverables, and activity with the `paseo-progress` command. The **Progress** panel shows percent done, what's stuck, and questions waiting for you, with a button to copy each answer for your reply. A pill above the message box appears when something needs you.
+A live dashboard for long agent jobs, one per worktree. Agents record tickets, stages, questions, deliverables, and activity with the `paseo-progress` command. The **Progress** panel shows percent done, what's stuck, and questions waiting for you, which you answer there, straight to the agent that asked. A pill above the message box appears when something needs you.
 
 See [Progress](progress/README.md) for the commands and the launcher setup.
 

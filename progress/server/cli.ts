@@ -15,6 +15,8 @@ import { readQuestionMode } from "./question-mode.ts";
 import { dashboardText } from "../shared/show.ts";
 import { dashboardPart } from "../shared/part.ts";
 import { partOf } from "./agents.ts";
+import { alreadyAnswered, askedBefore, boardOf, waitingAgents } from "./project-questions.ts";
+import { afterAnswer, choiceOf, isAsRecommended, recipientsOf } from "../shared/questions.ts";
 import { formatMinutes } from "../shared/format.ts";
 import { imageMimeType } from "../shared/attachments.ts";
 import { homedir } from "node:os";
@@ -47,10 +49,14 @@ interface Command {
     cwd: string;
     root: string;
     mode: QuestionMode;
+    agentId?: string;
   }): { event: EventDraft | EventDraft[]; message: string };
 }
 
 const USAGE_NAME = "paseo-progress";
+
+const ANSWER_COMES =
+  "The user sees the question on Progress, and the answer comes to you as a message. Don't put the question in a reply or hand it to another agent.";
 
 function modeLine(mode: QuestionMode): string {
   return `Question mode: ${QUESTION_MODE_RULES[mode].label}, set by the user in Paseo's Settings. For each question, do what "question ask" prints.`;
@@ -122,7 +128,8 @@ function existingActivity(state: State, id: string | undefined) {
 }
 
 function existingQuestion(state: State, id: string | undefined) {
-  const wanted = required(id, "question id").toUpperCase();
+  // Another board's reference has the board in front; the command has gone there by now.
+  const wanted = required(id, "question id").split("/").at(-1)!.toUpperCase();
   const { open, answered } = state.dashboard.questions;
   const question = [...open, ...answered].find((candidate) => candidate.id === wanted);
   if (!question) {
@@ -298,7 +305,7 @@ const commands: Record<string, Command> = {
       "raised-by": { type: "string" },
       ticket: { type: "string" },
     },
-    run({ positionals, values, state, cwd, root, mode }) {
+    run({ positionals, values, state, cwd, root, mode, agentId }) {
       const title = required(positionals[0], "short title");
       const ticket = values.ticket === undefined ? undefined : existingTicket(state, stringOption(values.ticket));
       const question = required(positionals[1], "question");
@@ -326,38 +333,49 @@ const commands: Record<string, Command> = {
           raisedBy: stringOption(values["raised-by"]),
           ticket: ticket?.id,
         },
-        message: `Asked ${id} (${title}). You recommend ${recommend}. ${rule}`,
+        message: `Asked ${id} (${title}). You recommend ${recommend}. ${rule}${agentId ? `\n${ANSWER_COMES}` : ""}`,
       };
     },
   },
   "question answer": {
     usage: `question answer <id> <choice> [--words "<what the user said>"]`,
-    summary: "Record the user's answer. Choice is an option letter or the user's own short answer.",
+    summary:
+      "Record an answer the user gave in chat. Choice is an option letter or the user's own short answer. Progress sends it to the other agents that wait for it. An answer the user gives on Progress is on record already.",
     options: { words: { type: "string" } },
-    run({ positionals, values, state }) {
+    run({ positionals, values, state, agentId }) {
       const question = existingQuestion(state, positionals[0]);
-      let choice = required(positionals[1], "choice");
+      const choice = choiceOf(question, required(positionals[1], "choice"));
       const letters = question.options.map((option) => option.letter);
-      if (/^[A-Za-z]$/.test(choice)) {
-        choice = choice.toUpperCase();
-        if (letters.length && !letters.includes(choice)) throw new UsageError(`${question.id} has options ${letters.join(", ")}, not ${choice}.`);
+      if (/^[A-Za-z]$/.test(choice) && letters.length && !letters.includes(choice)) {
+        throw new UsageError(`${question.id} has options ${letters.join(", ")}, not ${choice.toUpperCase()}.`);
       }
-      const asRecommended = choice.toLowerCase() === question.recommended.toLowerCase();
-      const built = question.state === "building";
-      const next = !built
-        ? "Build it now."
-        : asRecommended
-          ? "Carry on with it."
-          : `Undo the work built on your recommendation and build ${choice} before anything else.`;
+      const asRecommended = isAsRecommended(question, { choice });
+      const recipients = recipientsOf(question, agentId);
       return {
         event: {
           type: "question.answer",
           id: question.id,
           choice,
           words: stringOption(values.words),
-          changedCourse: built && !asRecommended ? true : undefined,
+          changedCourse: question.state === "building" && !asRecommended ? true : undefined,
+          recipients: recipients.length ? recipients : undefined,
         },
-        message: `Answered ${question.id}: ${choice}${asRecommended ? " (as you recommended)" : ` (not your recommendation, ${question.recommended})`}. ${next}`,
+        message: `Answered ${question.id}: ${choice}${asRecommended ? " (as you recommended)" : ` (not your recommendation, ${question.recommended})`}. ${afterAnswer(question, { choice })}${recipients.length ? ` Progress sends the answer to the other ${recipients.length === 1 ? "agent that waits" : `${recipients.length} agents that wait`} for it.` : ""}`,
+      };
+    },
+  },
+  "question follow": {
+    usage: `question follow <reference>`,
+    summary:
+      'Get the answer to a question another agent has asked. The reference is the one "question ask" printed, like Q3, or shop-1a2b3c4d/Q3 for another worktree of the project.',
+    run({ positionals, state, agentId }) {
+      const question = existingQuestion(state, positionals[0]);
+      if (!agentId) throw new UsageError("Only an agent that Paseo runs can follow a question.");
+      if (question.answer) throw new UsageError(alreadyAnswered(question));
+      if (recipientsOf(question).includes(agentId)) throw new UsageError(`You get the answer to ${question.id} already.`);
+      return {
+        event: { type: "question.follow", id: question.id },
+        message: `You follow ${positionals[0]} (${question.title}). Progress sends you the answer.`,
       };
     },
   },
@@ -530,6 +548,7 @@ function guessKind(target: string, isUrl: boolean, cwd: string): (typeof DELIVER
 
 const SHOW_SUMMARY =
   "Print the dashboard as text: what the user sees in the Progress panel. An agent that another agent started gets only its part: the tickets of its coordinator and the agents below that, or its own when it has no coordinator. --all prints everyone's.";
+const WAITING_SUMMARY = "Print the ids of the agents that wait for an answer from the user, one per line, across every worktree on this computer. For scripts.";
 const INSTALL_SUMMARY =
   "Write the paseo-progress launcher (default ~/.local/bin/paseo-progress). It runs this command from whichever copy of the plugin Paseo is running.";
 const DEFAULT_LAUNCHER = "~/.local/bin/paseo-progress";
@@ -575,6 +594,8 @@ function help(): string {
     ...Object.values(commands).flatMap((command) => [`  ${command.usage}`, `      ${command.summary}`]),
     `  show [--all]`,
     `      ${SHOW_SUMMARY}`,
+    `  question waiting`,
+    `      ${WAITING_SUMMARY}`,
     `  install-launcher [path]`,
     `      ${INSTALL_SUMMARY}`,
   ].join("\n");
@@ -601,6 +622,10 @@ export async function runCli(argv: string[], options: CliOptions): Promise<numbe
     out((await installLauncher(target)) ? `Installed the launcher at ${target}` : `The launcher at ${target} is already current`);
     return 0;
   }
+  if (first === "question" && second === "waiting") {
+    out(argv.length > 2 ? `Usage: ${USAGE_NAME} question waiting\n\n${WAITING_SUMMARY}` : (await waitingAgents()).join("\n"));
+    return 0;
+  }
   const twoWord = commands[`${first} ${second}`];
   const command = twoWord ?? commands[first];
   if (!command) {
@@ -619,9 +644,14 @@ export async function runCli(argv: string[], options: CliOptions): Promise<numbe
     } catch (error) {
       throw new UsageError((error as Error).message);
     }
-    const root = progressRoot(options.cwd, options.agentCwd);
-    const store = await findStore(root);
+    const here = progressRoot(options.cwd, options.agentCwd);
+    const reference = command === commands["question follow"] ? (parsed.positionals[0] ?? "") : "";
+    const elsewhere = reference.includes("/") ? await boardOf(reference) : undefined;
+    if (reference.includes("/") && !elsewhere) throw new UsageError(`No worktree here has the reference ${reference}.`);
+    const root = elsewhere?.root ?? here;
+    const store = elsewhere ?? findStore(root);
     const mode = await readQuestionMode();
+    let asked: string | undefined;
     const message = await appendProgress(
       store.directory,
       now,
@@ -630,8 +660,11 @@ export async function runCli(argv: string[], options: CliOptions): Promise<numbe
         if (finished && command !== commands.start) {
           throw new UsageError(`The run "${state.dashboard.run!.title}" is finished. Start new work with: ${USAGE_NAME} start "<title>"`);
         }
-        const { event, message: summary } = command.run({ positionals: parsed.positionals, values: parsed.values, state, cwd: options.cwd, root, mode });
-        return { event: [event].flat().map((draft) => ({ ...draft, by: options.agentId })), result: summary };
+        const { positionals, values } = parsed;
+        const { event, message: summary } = command.run({ positionals, values, state, cwd: options.cwd, root, mode, agentId: options.agentId });
+        const events = [event].flat().map((draft) => ({ ...draft, by: options.agentId }));
+        if (events[0]?.type === "question.ask") asked = events[0].id;
+        return { event: events, result: summary };
       },
       (text) => saveRunCopy(root, text),
     );
@@ -645,7 +678,13 @@ export async function runCli(argv: string[], options: CliOptions): Promise<numbe
     } catch (error) {
       notCleared = `\nCould not clear finished work: ${(error as Error).message}`;
     }
-    out(message + notCleared);
+    // The question is recorded, so a list that can't be read doesn't fail the command.
+    const before = asked
+      ? await askedBefore(root, store.directory, asked, options.agentId).catch(
+          (error: Error) => `Could not list the project's other questions: ${error.message}`,
+        )
+      : "";
+    out([message, before].filter(Boolean).join("\n") + notCleared);
     return 0;
   } catch (error) {
     if (error instanceof UsageError || error instanceof InvalidEvent) {

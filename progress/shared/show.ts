@@ -72,7 +72,9 @@ export function dashboardText(dashboard: Dashboard, nowMs: number, leftOut = 0):
   if (dashboard.questions.answered.length) {
     lines.push("", "Answered");
     for (const question of dashboard.questions.answered) {
-      lines.push(`  ${question.id} (${question.title}): ${question.answer!.choice}${question.answer!.changedCourse ? " (changed course)" : ""}`);
+      lines.push(
+        `  ${question.id} (${question.title}): ${question.answer!.choice}${question.answer!.edited ? `, changed by the user to "${question.answer!.words}"` : ""}${question.answer!.changedCourse ? " (changed course)" : ""}`,
+      );
     }
   }
   if (dashboard.deliverables.length) {

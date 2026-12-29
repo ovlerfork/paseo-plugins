@@ -61,7 +61,9 @@ Done when each of your tickets is done or skipped, or waits on a question.
 
 When a decision belongs to the user, ask it with `question ask`, lettered `--option`s and your `--recommend`. Read the `progress_question_ask` description or `paseo-progress question ask --help` before your first question. Both define a big question, which you mark with `--big "<the test it meets>"`.
 
-The user picks the question mode in Paseo's Settings, and `question ask` prints what that mode means for this question. Do what it prints. Record the user's reply ("Q7 A", or their own words) with `question answer Q7 A --words "<their words>"`, and do what that prints too. Progress sends answers directly to the agent that asked the question. Do not repeat an open question in a final reply or pass it through parent agents.
+The user picks the question mode in Paseo's Settings, and `question ask` prints what that mode means for this question. Do what it prints. It also lists what the user has answered in this project and what other agents have open. If an answer there settles yours, withdraw yours with `question remove Q7` and go by it. If another agent's open question is the same, withdraw yours and run `question follow <reference>`.
+
+The user answers on Progress, and the answer comes to you as a message that says what to do. Ask there yourself, once: no reply repeats the question, and it doesn't go up through other agents. When the user answers in chat instead ("Q7 A", or their own words), record it with `question answer Q7 A --words "<their words>"`, and do what that prints.
 
 - When the question is about how something looks, attach the screenshot or link with `--file`.
 - When the user asks about a question, answer in chat and add the explanation with `question update Q7 --background`. If explaining it changes your mind, also pass `--recommend` with the new option, say in `--background` what changed, and do what it prints.

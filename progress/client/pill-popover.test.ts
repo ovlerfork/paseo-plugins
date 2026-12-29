@@ -46,11 +46,10 @@ function popover(questions: string[]) {
       },
     },
     "react-native": { Platform: { OS: "web" }, View: "View", Text: "Text" },
-    "@getpaseo/plugin/client/ui": { Icon: () => null, ScrollView: "ScrollView", useToast: () => ({}), copyText: async () => {} },
+    "@getpaseo/plugin/client/ui": { Icon: () => null, ScrollView: "ScrollView", TextInput: "TextInput", useToast: () => ({}), copyText: async () => {} },
   });
   messages = h.load("client/i18n.ts").messagesFor("en");
   const { AttentionList } = h.load("client/pill-popover.tsx");
-  const copied: string[] = [];
   const dashboard = { questions: { open: questions.map((id) => ({ id, question: `Question ${id}`, options: [] })) }, stuck: [] };
   const render = () => {
     cursor = 0;
@@ -62,10 +61,9 @@ function popover(questions: string[]) {
       compact: false,
       touch: false,
       onSurface1: true,
-      onCopy: (question: { id: string }, letter: string) => copied.push(`${question.id} ${letter}`),
       onOpenAttachment() {},
     });
-    const shown = find(tree, (props) => "question" in props && "onCopy" in props);
+    const shown = find(tree, (props) => "question" in props && "onAnswered" in props);
     const button = (label: string): Record<string, any> => {
       const step = find(tree, (props) => props.label === label);
       return step ? (step.type as (props: unknown) => Element)(step.props).props : {};
@@ -85,12 +83,11 @@ function popover(questions: string[]) {
       header: text(find(tree, (props) => typeof props.children?.[0] === "string" && props.children[0].startsWith("Question "))),
       back: button("Previous question"),
       next: button("Next question"),
-      copy: (letter: string) => shown!.props.onCopy(letter),
+      answered: () => shown!.props.onAnswered(),
     };
   };
   return {
     render,
-    copied,
     open() {
       slots = [];
       return render();
@@ -119,13 +116,14 @@ test("the pill popover shows one question at a time and steps with back and next
   assert.equal(p.render().shown, "Q2");
 });
 
-test("reopening the popover returns to the shown question, and after a copy to the one after it", () => {
+test("reopening the popover returns to the shown question, and an answer moves on to the one after it", () => {
   const p = popover(["Q1", "Q2", "Q3"]);
   p.open().next.onPress();
   assert.equal(p.open().shown, "Q2", "reopened where the user left off");
-  p.render().copy("A");
-  assert.deepEqual(p.copied, ["Q2 A"]);
-  assert.equal(p.open().shown, "Q3", "the copy closed the popover; the next open lands on the next question");
+  p.render().answered();
+  assert.equal(p.render().shown, "Q3");
+  p.render().answered();
+  assert.equal(p.render().shown, "Q3", "nothing after the last one");
 });
 
 test("a single question has no stepping header", () => {
@@ -143,7 +141,7 @@ test("a question taller than the list fades at the bottom until scrolled to the 
   assert.equal(Boolean(view.drawList().fade), false, "nothing measured yet");
   report("onLayout", { nativeEvent: { layout: { height: 300 } } });
   assert.equal(report("onContentSizeChange", 360, 500), true, "content continues below the viewport");
-  assert.equal(view.drawList().fade!.props.pointerEvents, "none", "presses reach the Copy buttons under the fade");
+  assert.equal(view.drawList().fade!.props.pointerEvents, "none", "presses reach what is under the fade");
   assert.equal(report("onScroll", { nativeEvent: { contentOffset: { y: 100 } } }), true, "still 100px left");
   assert.equal(report("onScroll", { nativeEvent: { contentOffset: { y: 200 } } }), false, "scrolled to the end");
   assert.equal(report("onScroll", { nativeEvent: { contentOffset: { y: 150 } } }), true, "scrolled back up");

@@ -59,7 +59,7 @@ function commandTool<Input extends z.ZodType>(title: string, command: string, in
 // Claude Code hides a tool's inputs until the agent loads it, so an agent
 // that skipped loading the answer tool guesses its field names.
 export const ANSWER_NOTE =
-  "When the user replies, record it with progress_question_answer: id is this question's reference, choice is the option letter or their own short answer, and words is what they said.";
+  "An answer the user gives in chat instead is recorded with progress_question_answer: id is this question's reference, choice is the option letter or their own short answer, and words is what they said.";
 
 function withNote(tool: Tool, note: string): Tool {
   return {

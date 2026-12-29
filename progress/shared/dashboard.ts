@@ -1,14 +1,7 @@
-import {
-  EVENT_VERSION,
-  eventSchema,
-  type DELIVERABLE_KINDS,
-  type FileLink,
-  type ProgressEvent,
-  type QuestionDeliveryState,
-  type QuestionOption,
-  type TicketStatus,
-} from "./events.ts";
-import { QUESTION_MODE_RULES, type QuestionState } from "./question-modes.ts";
+import { EVENT_VERSION, eventSchema, type DELIVERABLE_KINDS, type FileLink, type ProgressEvent, type TicketStatus } from "./events.ts";
+import { applyQuestionEvent, isQuestionEvent, type Question } from "./questions.ts";
+
+export type { Question } from "./questions.ts";
 
 // One recorded change to a ticket, oldest first. `stage: ""` clears the stage.
 export interface TicketChange {
@@ -49,38 +42,6 @@ export type StuckItem =
   // A working ticket with no update for longer than its estimate. `since` is its last update.
   | { kind: "overdue"; key: string; ticketId: string; title: string; since: string; estimateMin: number }
   | { kind: "manual"; key: string; id: string; ticketId?: string; title: string; reason: string; since: string };
-
-export interface Question {
-  id: string;
-  title: string;
-  question: string;
-  options: QuestionOption[];
-  // The option the agent leans toward.
-  recommended: string;
-  // What the agent does while the question is open.
-  state: QuestionState;
-  // Why the question holds even in Keep building mode.
-  big?: string;
-  background?: string;
-  files: FileLink[];
-  raisedBy?: string;
-  askerId?: string;
-  ticketId?: string;
-  askedAt: string;
-  deliveries: QuestionDelivery[];
-  // `changedCourse`: the agent had built another option and changed course.
-  answer?: { choice: string; words?: string; changedCourse?: boolean; answerId?: string; recipients?: string[]; at: string };
-}
-
-export interface QuestionDelivery {
-  id: string;
-  target: string;
-  messageId: string;
-  state: QuestionDeliveryState;
-  attempts: number;
-  error?: string;
-  at: string;
-}
 
 export interface Deliverable {
   id: string;
@@ -271,7 +232,13 @@ export function reduceProgress(
   let updatedAt: string | null = null;
 
   for (const { line, event } of events) {
-    updatedAt = event.ts;
+    // Sending an answer is Progress's own work, not a sign that an agent is at work.
+    if (event.type !== "question.delivery") updatedAt = event.ts;
+    if (isQuestionEvent(event)) {
+      const reason = applyQuestionEvent(questions, event);
+      if (reason) issues.push({ line, reason });
+      continue;
+    }
     switch (event.type) {
       case "run.start":
         run = { title: event.title, subtitle: event.subtitle, itemLabel: event.itemLabel ?? "Ticket", startedAt: event.ts };
@@ -328,74 +295,6 @@ export function reduceProgress(
       }
       case "ticket.remove":
         if (!tickets.delete(event.id)) issues.push({ line, reason: `unknown ticket ${event.id}` });
-        break;
-      case "question.ask":
-        questions.set(event.id, {
-          id: event.id,
-          title: event.title,
-          question: event.question,
-          options: event.options ?? [],
-          recommended: event.recommend ?? event.default ?? "",
-          state: event.mode ? QUESTION_MODE_RULES[event.mode].state(Boolean(event.big)) : event.default !== undefined && !event.waits ? "building" : "waiting",
-          big: event.big,
-          background: event.background,
-          files: event.files ?? [],
-          raisedBy: event.raisedBy,
-          askerId: event.by,
-          ticketId: event.ticket,
-          askedAt: event.ts,
-          deliveries: [],
-        });
-        break;
-      case "question.answer": {
-        const question = questions.get(event.id);
-        if (!question) issues.push({ line, reason: `unknown question ${event.id}` });
-        else {
-          question.answer = {
-            choice: event.choice,
-            ...(event.words === undefined ? {} : { words: event.words }),
-            ...(event.changedCourse === undefined ? {} : { changedCourse: event.changedCourse }),
-            ...(event.answerId === undefined ? {} : { answerId: event.answerId }),
-            ...(event.recipients === undefined ? {} : { recipients: event.recipients }),
-            at: event.ts,
-          };
-        }
-        break;
-      }
-      case "question.delivery": {
-        const question = questions.get(event.question);
-        if (!question) {
-          issues.push({ line, reason: `unknown question ${event.question}` });
-          break;
-        }
-        const delivery = {
-          id: event.id,
-          target: event.target,
-          messageId: event.messageId,
-          state: event.state,
-          attempts: event.attempts ?? 0,
-          error: event.error,
-          at: event.ts,
-        } satisfies QuestionDelivery;
-        const previous = question.deliveries.findIndex((item) => item.id === event.id);
-        if (previous === -1) question.deliveries.push(delivery);
-        else question.deliveries[previous] = delivery;
-        break;
-      }
-      case "question.update": {
-        const question = questions.get(event.id);
-        if (!question) {
-          issues.push({ line, reason: `unknown question ${event.id}` });
-          break;
-        }
-        if (event.question !== undefined) question.question = event.question;
-        if (event.background !== undefined) question.background = event.background;
-        if (event.files !== undefined) question.files = [...question.files, ...event.files];
-        if (event.recommend !== undefined) question.recommended = event.recommend;
-        break;
-      }
-      case "question.remove":
-        if (!questions.delete(event.id)) issues.push({ line, reason: `unknown question ${event.id}` });
         break;
       case "deliverable.add":
         deliverables.set(event.id, {

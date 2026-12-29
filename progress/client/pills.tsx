@@ -30,7 +30,7 @@ function directoryOf(workspace: Workspace): string {
 
 // A pill above the message box for every agent whose workspace has something
 // to show; pill-state.ts decides what. Questions or something stuck open a
-// popover with the questions, their Copy buttons and a way into the panel.
+// popover with the questions to answer and a way into the panel.
 // The other pills open the panel. Paseo can't open a panel without switching
 // to its workspace, so the first-run pill is a nudge in that workspace rather
 // than opening the panel on its own.

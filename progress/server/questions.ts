@@ -1,245 +1,220 @@
-import type { PluginHandlerContext } from "@getpaseo/plugin/server";
+// Records the user's answers and sends each one to the agents that wait for it.
+// The answer is recorded first, with who is to get it. Each try to send it is
+// recorded after it, so an answer whose agent it never reached is known from
+// the file alone, and goes out when the plugin starts or the agent opens.
 import { createHash } from "node:crypto";
-import type { Question } from "../shared/dashboard.ts";
-import type { EventDraft } from "./progress-file.ts";
+import { existsSync, watch } from "node:fs";
+import { basename, dirname, join } from "node:path";
+import type { PluginHandlerContext } from "@getpaseo/plugin/server";
+import { PROGRESS_FILE_NAME } from "../shared/events.ts";
+import { afterAnswer, answerInWords, choiceOf, isAsRecommended, recipientsOf, unsent, type Delivery, type Question } from "../shared/questions.ts";
+import type { Addressee } from "../shared/rpc.ts";
+import { readAgents, type AgentRecord } from "./agents.ts";
 import { findRoot } from "./paths.ts";
-import { appendProgress, readProgress } from "./progress-file.ts";
-import { findStore, listBoards, saveRunCopy } from "./store.ts";
-import { readAgents } from "./agents.ts";
+import { appendProgress, readQuestions } from "./progress-file.ts";
+import { findStore, listBoards, saveRunCopy, stateRoot } from "./store.ts";
 
-type AnswerInput = {
-  workspaceId: string;
-  workspaceDirectory: string;
-  id: string;
-  choice: string;
-  words?: string;
-};
+type Paseo = PluginHandlerContext["paseo"];
+// `directory` is any folder of the worktree the question was asked in, which
+// need not be the workspace that is open.
+type QuestionInput = { directory: string; id: string };
 
-type DeliveryResult = {
-  questionId: string;
-  answerId: string;
-  target?: string;
-  state: "sent" | "failed" | "unavailable";
-  error?: string;
-};
-
-function answerId(question: Question, choice: string, words: string | undefined): string {
-  return createHash("sha256")
-    .update(`${question.id}\0${choice}\0${words ?? ""}`)
-    .digest("hex")
-    .slice(0, 32);
+// The agent that gets what is meant for `recipient`: itself while it is open.
+// For an archived one, the nearest open agent above it that works on the task,
+// then the agent itself, opened again. The user's own session at the top only
+// gets it when the agent's folder is gone, so that it can't be opened.
+export function receiverOf(recipient: string): { agent: AgentRecord; reopens: boolean } | null {
+  const records = readAgents([recipient]);
+  const agent = records.get(recipient);
+  if (!agent) return null;
+  if (!agent.archived) return { agent, reopens: false };
+  const above = new Set<AgentRecord>();
+  for (let next = records.get(agent.parentId ?? ""); next && !above.has(next); next = records.get(next.parentId ?? "")) above.add(next);
+  const open = [...above].filter((candidate) => !candidate.archived);
+  const onTask = open.find((candidate) => candidate.parentId);
+  if (onTask) return { agent: onTask, reopens: false };
+  if (open.length && !(agent.cwd && existsSync(agent.cwd))) return { agent: open[0], reopens: false };
+  return { agent, reopens: true };
 }
 
-function messageId(answer: string, target: string): string {
-  return `progress-question-${createHash("sha256").update(`${answer}\0${target}`).digest("hex").slice(0, 32)}`;
+function nameOf(agent: AgentRecord): string {
+  return agent.title?.trim() || agent.id;
 }
 
-function deliveryId(answer: string, target: string): string {
-  return `delivery-${createHash("sha256").update(`${answer}\0${target}`).digest("hex").slice(0, 32)}`;
+function messageFor(question: Question, recipient: string, receiver: AgentRecord): string {
+  const lines = [`The user answered ${question.id} (${question.title}): ${answerInWords(question)}`];
+  if (receiver.id !== recipient) {
+    const asker = readAgents([recipient]).get(recipient);
+    lines.push(
+      `The agent that waited for this, ${asker ? nameOf(asker) : recipient}, is closed, so the answer comes to you. It had asked: ${question.question}`,
+    );
+  } else if (recipient === question.askerId) lines.push(afterAnswer(question, question.answer!));
+  else lines.push(`You follow this question: ${question.question}\nIf you built on another answer, undo that work first.`);
+  return [...lines, "Progress has the answer on record, so there is nothing to record or repeat."].join("\n");
 }
 
-function normalChoice(question: Question, raw: string): string {
-  const choice = raw.trim();
-  if (!choice) throw new Error("Choice cannot be empty.");
-  if (!/^[A-Za-z]$/.test(choice)) return choice;
-  const upper = choice.toUpperCase();
-  if (question.options.length && !question.options.some((option) => option.letter === upper)) {
-    throw new Error(`${question.id} has options ${question.options.map((option) => option.letter).join(", ")}, not ${upper}.`);
-  }
-  return upper;
+const hash = (value: string) => createHash("sha256").update(value).digest("hex").slice(0, 32);
+
+// Paseo delivers one id once. Ids like Q1 are on every board, so the board is in it.
+function messageIdFor(directory: string, question: Question, target: string): string {
+  return `progress-${hash([basename(directory), question.id, question.answer!.at, target].join("\0"))}`;
 }
 
-function deliveryFor(question: Question, target: string, answer: string) {
-  return question.deliveries.find((delivery) => delivery.target === target && delivery.messageId === answer);
-}
+// Paseo can't say whether the agent got the message: the turn ended while it
+// was being sent, or an earlier try with this id broke off. It refuses the id
+// from then on.
+const UNSURE = /Active turn changed|agent_request_outcome_unknown|agent_request_key_conflict/;
 
-async function refreshAgent(context: PluginHandlerContext, id: string) {
+async function send(paseo: Paseo, target: string, text: string, messageId: string): Promise<string> {
+  const agent = paseo.agents.ref(target);
   try {
-    const handle = context.paseo.agents.ref(id);
-    const result = await handle.refresh();
-    return result?.agent ?? handle.current();
-  } catch {
-    return null;
+    // "steer" joins a running turn, which goes on. An idle agent starts one, an archived one is opened.
+    await agent.send(text, { messageId, activeTurnBehavior: "steer" });
+    return messageId;
+  } catch (error) {
+    if (!UNSURE.test(String(error))) throw error;
+    const { entries } = await agent.timeline.refetch({ direction: "tail", limit: 200 });
+    const arrived = entries.some(({ item }) => item.type === "user_message" && [item.messageId, item.clientMessageId].includes(messageId));
+    return arrived ? messageId : send(paseo, target, text, `progress-${hash(messageId)}`);
   }
 }
 
-async function receiver(context: PluginHandlerContext, asker: string): Promise<{ id: string; status: string | null; unavailable?: boolean }> {
-  const first = await refreshAgent(context, asker);
-  if (!first?.archivedAt) return { id: asker, status: first?.status ?? null };
+// The agents a message is on its way to. Sending opens an agent, which must not send again.
+const sendingTo = new Set<string>();
 
-  // An archived asker cannot receive a turn. Walk its parent chain and use the
-  // nearest open agent, which keeps the answer in the task's live branch.
-  const records = readAgents([asker]);
-  let next = records.get(asker)?.parentId ?? null;
-  while (next) {
-    const record = records.get(next);
-    const current = await refreshAgent(context, next);
-    if (current && !current.archivedAt) return { id: next, status: current.status };
-    next = record?.parentId ?? null;
+async function deliverTo(paseo: Paseo, directory: string, question: Question, recipient: string): Promise<void> {
+  let delivery: Delivery = { recipient, state: "failed" };
+  try {
+    const receiver = receiverOf(recipient);
+    if (!receiver) throw new Error("Paseo no longer has this agent.");
+    const target = receiver.agent.id;
+    delivery.target = target;
+    // Two agents can have the same open agent above them.
+    const same = question.deliveries.find((other) => other.state === "sent" && other.target === target);
+    sendingTo.add(target);
+    try {
+      const messageId =
+        same?.messageId ?? (await send(paseo, target, messageFor(question, recipient, receiver.agent), messageIdFor(directory, question, target)));
+      delivery = { recipient, target, messageId, state: "sent" };
+    } finally {
+      sendingTo.delete(target);
+    }
+  } catch (error) {
+    delivery.error = error instanceof Error ? error.message : String(error);
   }
-  return { id: asker, status: first.status, unavailable: true };
-}
-
-function answerText(question: Question, choice: string, words: string | undefined): string {
-  return [`${question.id} (${question.title}): ${choice}`, words ? words : "", "This answer was sent from Progress. Continue with the user's choice."]
-    .filter(Boolean)
-    .join("\n");
-}
-
-async function send(context: PluginHandlerContext, target: string, status: string | null, text: string, id: string): Promise<void> {
-  const handle = context.paseo.agents.ref(target);
-  const options = { messageId: id, ...(status === "running" ? { activeTurnBehavior: "steer" as const } : {}) };
-  await handle.send(text, options);
-}
-
-function failed(questionId: string, answer: string, target: string | undefined, error: unknown): DeliveryResult {
-  return {
-    questionId,
-    answerId: answer,
-    ...(target ? { target } : {}),
-    state: "failed",
-    error: error instanceof Error ? error.message : String(error),
-  };
-}
-
-export async function handleAnswerQuestion(input: AnswerInput, context: PluginHandlerContext): Promise<DeliveryResult> {
-  const root = findRoot(input.workspaceDirectory);
-  const directory = (await findStore(root)).directory;
-  const words = input.words?.trim() || undefined;
-  const { dashboard } = await readProgress(directory);
-  const question = [...dashboard.questions.open, ...dashboard.questions.answered].find((candidate) => candidate.id.toUpperCase() === input.id.toUpperCase());
-  if (!question) throw new Error(`No question ${input.id.toUpperCase()} in this run.`);
-  const choice = normalChoice(question, input.choice);
-  const id = answerId(question, choice, words);
-  const asker = question.askerId;
-  if (!asker) return failed(question.id, id, undefined, "This question has no asking agent to receive the answer.");
-  const target = await receiver(context, asker);
-  const msg = messageId(id, target.id);
-  const existing = deliveryFor(question, target.id, msg);
-  if (question.answer && existing?.state === "sent") {
-    return { questionId: question.id, answerId: id, target: target.id, state: "sent" };
-  }
-
+  question.deliveries.push(delivery);
   await appendProgress(
     directory,
     () => new Date(),
-    ({ dashboard: current }) => {
-      const currentQuestion = [...current.questions.open, ...current.questions.answered].find((candidate) => candidate.id === question.id);
-      if (!currentQuestion) throw new Error(`No question ${question.id} in this run.`);
-      const answer = currentQuestion.answer;
-      const currentDelivery = deliveryFor(currentQuestion, target.id, msg);
-      if (answer && (answer.choice !== choice || answer.words !== words)) {
-        throw new Error(`${question.id} was already answered, so its answer cannot change.`);
-      }
-      const events: EventDraft[] = [];
-      if (!answer) {
-        events.push({ type: "question.answer", id: question.id, choice, words, answerId: id, recipients: [target.id] });
-      }
-      if (!currentDelivery || currentDelivery.state !== "sent") {
-        events.push({
-          type: "question.delivery",
-          id: deliveryId(id, target.id),
-          question: question.id,
-          target: target.id,
-          messageId: msg,
-          state: "pending",
-          attempts: (currentDelivery?.attempts ?? 0) + 1,
-        });
-      }
-      return { event: events, result: undefined };
-    },
-    async (text) => saveRunCopy(root, text),
+    () => ({ event: { type: "question.delivery", id: question.id, ...delivery }, result: undefined }),
   );
-
-  if (target.unavailable) {
-    const reason = "The asking agent is archived and no open parent could receive this answer.";
-    await recordDelivery(directory, question.id, id, target.id, msg, "unavailable", reason);
-    return { questionId: question.id, answerId: id, target: target.id, state: "unavailable", error: reason };
-  }
-
-  try {
-    await send(context, target.id, target.status, answerText(question, choice, words), msg);
-  } catch (error) {
-    const reason = error instanceof Error ? error.message : String(error);
-    await recordDelivery(directory, question.id, id, target.id, msg, "failed", reason);
-    return failed(question.id, id, target.id, reason);
-  }
-  await recordDelivery(directory, question.id, id, target.id, msg, "sent");
-  return { questionId: question.id, answerId: id, target: target.id, state: "sent" };
 }
 
-// Pending deliveries are durable. Paseo hooks can accelerate this work, but a
-// reload still drains the outbox so an answer recorded just before a restart
-// reaches its asker.
-export async function retryPendingQuestionDeliveries(paseo: PluginHandlerContext["paseo"]): Promise<void> {
-  for (const board of await listBoards()) {
-    const dashboard = (await readProgress(board.directory)).dashboard;
-    for (const question of [...dashboard.questions.open, ...dashboard.questions.answered]) {
-      if (!question.answer) continue;
-      for (const delivery of question.deliveries) {
-        if (delivery.state !== "pending" && delivery.state !== "failed") continue;
-        const target = await refreshAgent({ paseo } as PluginHandlerContext, delivery.target);
-        if (!target || target.archivedAt) continue;
-        try {
-          await send(
-            { paseo } as PluginHandlerContext,
-            delivery.target,
-            target.status,
-            answerText(question, question.answer.choice, question.answer.words),
-            delivery.messageId,
-          );
-          await recordDelivery(
-            board.directory,
-            question.id,
-            question.answer.answerId ?? answerId(question, question.answer.choice, question.answer.words),
-            delivery.target,
-            delivery.messageId,
-            "sent",
-          );
-        } catch (error) {
-          await recordDelivery(
-            board.directory,
-            question.id,
-            question.answer.answerId ?? answerId(question, question.answer.choice, question.answer.words),
-            delivery.target,
-            delivery.messageId,
-            "failed",
-            error instanceof Error ? error.message : String(error),
-          );
-        }
+// One at a time per board: a second look at the file must see what the first one sent.
+const outbox = new Map<string, Promise<void>>();
+
+function deliver(paseo: Paseo, directory: string, wanted: (question: Question, recipient: string, last: Delivery | undefined) => boolean): Promise<void> {
+  const run = async () => {
+    for (const question of await readQuestions(directory)) {
+      for (const recipient of unsent(question)) {
+        const last = question.deliveries.find((delivery) => delivery.recipient === recipient);
+        if (wanted(question, recipient, last)) await deliverTo(paseo, directory, question, recipient);
       }
     }
-  }
+  };
+  const done = (outbox.get(directory) ?? Promise.resolve()).then(run, run);
+  outbox.set(directory, done);
+  return done;
 }
 
-async function recordDelivery(
-  directory: string,
-  questionId: string,
-  answer: string,
-  target: string,
-  msg: string,
-  state: "sent" | "failed" | "unavailable",
-  error?: string,
-) {
+function logged(work: Promise<unknown>, what: string): void {
+  work.catch((error) => console.error(`Could not send answers ${what}:`, error));
+}
+
+function deliverEverywhere(paseo: Paseo, wanted: Parameters<typeof deliver>[2], what: string): void {
+  logged(
+    listBoards().then((boards) => {
+      for (const { directory } of boards) logged(deliver(paseo, directory, wanted), `${what}, ${directory}`);
+    }),
+    what,
+  );
+}
+
+// Sends what an earlier stop left, then each answer as it is recorded. The
+// command that records an answer given in chat runs outside the plugin, so
+// the files are watched. Returns what stops it.
+export function startSendingAnswers(paseo: Paseo): () => void {
+  const watcher = watch(stateRoot(), { recursive: true }, (_event, name) => {
+    if (!name || basename(name) !== PROGRESS_FILE_NAME) return;
+    const directory = join(stateRoot(), dirname(name));
+    // Not one that failed: recording that is a change as well.
+    logged(
+      deliver(paseo, directory, (_question, _recipient, last) => !last),
+      `of ${directory}`,
+    );
+  });
+  watcher.on("error", (error) => console.error("Could not watch the progress files:", error));
+  deliverEverywhere(paseo, () => true, "at start");
+  return () => watcher.close();
+}
+
+// An agent that opens gets what could not be sent to it before.
+export function sendWhatFailedTo(paseo: Paseo, agentId: string): void {
+  if (sendingTo.has(agentId)) return;
+  deliverEverywhere(paseo, (_question, recipient, last) => recipient === agentId || last?.target === agentId, `to ${agentId}`);
+}
+
+function named(questions: Question[], id: string): Question {
+  const question = questions.find((candidate) => candidate.id.toUpperCase() === id.toUpperCase());
+  if (!question) throw new Error(`No question ${id} here.`);
+  return question;
+}
+
+function addressees(question: Question): Addressee[] {
+  return (question.answer?.recipients ?? recipientsOf(question)).map((recipient) => {
+    const last = question.deliveries.find((delivery) => delivery.recipient === recipient);
+    const agents = readAgents([recipient, ...(last?.target ? [last.target] : [])]);
+    const receiver = last?.state === "sent" ? { agent: agents.get(last.target!), reopens: false } : receiverOf(recipient);
+    return {
+      agentId: recipient,
+      title: agents.get(recipient)?.title ?? null,
+      receiver: receiver?.agent ? { id: receiver.agent.id, title: receiver.agent.title } : null,
+      reopens: receiver?.reopens ?? false,
+      state: last?.state ?? "due",
+      ...(last?.error ? { error: last.error } : {}),
+    };
+  });
+}
+
+export async function handleGetAddressees({ directory, id }: QuestionInput): Promise<Addressee[]> {
+  return addressees(named(await readQuestions(findStore(findRoot(directory)).directory), id));
+}
+
+// `text` is what the user sent. With the letter of an option they pressed, it
+// is that option, or what they made of it.
+export async function handleAnswerQuestion(input: QuestionInput & { choice?: string; text: string }, { paseo }: { paseo: Paseo }): Promise<Addressee[]> {
+  const root = findRoot(input.directory);
+  const { directory } = findStore(root);
   await appendProgress(
     directory,
     () => new Date(),
     ({ dashboard }) => {
-      const question = [...dashboard.questions.open, ...dashboard.questions.answered].find((candidate) => candidate.id === questionId);
-      const current = question && deliveryFor(question, target, msg);
-      return {
-        event: {
-          type: "question.delivery" as const,
-          id: deliveryId(answer, target),
-          question: questionId,
-          target,
-          messageId: msg,
-          state,
-          attempts: current?.attempts ?? 1,
-          error,
-        },
-        result: undefined,
-      };
+      const question = named([...dashboard.questions.open, ...dashboard.questions.answered], input.id);
+      if (question.answer) throw new Error(`${question.id} is answered already: ${answerInWords(question)}`);
+      const text = input.text.trim();
+      const option = question.options.find(({ letter }) => letter === input.choice);
+      const edited = option !== undefined && text !== option.label;
+      const answer = { choice: option?.letter ?? choiceOf(question, text), ...(edited ? { words: text, edited } : {}) };
+      const changedCourse = question.state === "building" && !isAsRecommended(question, answer) ? true : undefined;
+      return { event: { type: "question.answer", id: question.id, ...answer, changedCourse, recipients: recipientsOf(question) }, result: undefined };
     },
+    (text) => saveRunCopy(root, text),
   );
+  await deliver(paseo, directory, (question, _recipient, last) => question.id === input.id && !last);
+  return handleGetAddressees(input);
+}
+
+export async function handleSendAnswerAgain(input: QuestionInput, { paseo }: { paseo: Paseo }): Promise<Addressee[]> {
+  await deliver(paseo, findStore(findRoot(input.directory)).directory, (question) => question.id === input.id);
+  return handleGetAddressees(input);
 }
