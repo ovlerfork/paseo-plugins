@@ -7,10 +7,10 @@ import { parseArgs } from "node:util";
 import { isSettled, type Dashboard, type NextIds, type Ticket } from "../shared/dashboard.ts";
 import { DELIVERABLE_KINDS, TICKET_STATUSES, type FileLink, type ProgressEvent } from "../shared/events.ts";
 import { QUESTION_MODE_RULES, type QuestionMode } from "../shared/question-modes.ts";
-import { appendProgress, InvalidEvent, readLatestRun, readProgress, type EventDraft } from "./progress-file.ts";
+import { appendProgress, clearFinished, InvalidEvent, readLatestRun, readProgress, type ClearedTickets, type EventDraft } from "./progress-file.ts";
 import { outside, progressRoot } from "./paths.ts";
 import { installLauncher } from "./launcher.ts";
-import { findStore, saveRunCopy } from "./store.ts";
+import { findStore, historyFolder, saveRunCopy } from "./store.ts";
 import { readQuestionMode } from "./question-mode.ts";
 import { dashboardText } from "../shared/show.ts";
 import { formatMinutes } from "../shared/format.ts";
@@ -31,6 +31,7 @@ class UsageError extends Error {}
 interface State {
   dashboard: Dashboard;
   nextIds: NextIds;
+  cleared: ClearedTickets;
 }
 
 interface Command {
@@ -44,7 +45,7 @@ interface Command {
     cwd: string;
     root: string;
     mode: QuestionMode;
-  }): { event: EventDraft; message: string };
+  }): { event: EventDraft | EventDraft[]; message: string };
 }
 
 const USAGE_NAME = "paseo-progress";
@@ -139,7 +140,7 @@ function recommendOption(recommend: string, letters: string[]): string {
 
 function existingTicket(state: State, id: string | undefined) {
   const wanted = required(id, "ticket id").toUpperCase();
-  const ticket = state.dashboard.tickets.find((candidate) => candidate.id.toUpperCase() === wanted);
+  const ticket = state.dashboard.tickets.find((candidate) => candidate.id.toUpperCase() === wanted) ?? state.cleared.bringBack(wanted);
   if (!ticket) {
     const known = state.dashboard.tickets.map((candidate) => candidate.id).join(", ") || "none";
     throw new UsageError(`No ticket ${wanted} in this run. Tickets: ${known}.`);
@@ -288,6 +289,19 @@ const commands: Record<string, Command> = {
     run({ positionals, state }) {
       const ticket = existingTicket(state, positionals[0]);
       return { event: { type: "ticket.remove", id: ticket.id }, message: `Removed ${ticket.id}: ${ticket.title}` };
+    },
+  },
+  "ticket restore": {
+    usage: `ticket restore <id> ... | --all`,
+    summary:
+      "Bring back finished tickets that were cleared from a run several agents share, with their notes, activity and deliverables. They stay for another day. Updating a cleared ticket brings it back too.",
+    options: { all: { type: "boolean" } },
+    run({ positionals, values, state }) {
+      const ids = values.all ? state.cleared.ids() : positionals;
+      if (!ids.length) throw new UsageError(values.all ? "No cleared tickets in this run." : "Missing ticket id.");
+      const tickets = ids.map((id) => existingTicket(state, id));
+      // The update restarts the time a finished ticket stays.
+      return { event: tickets.map(({ id }) => ({ type: "ticket.update", id })), message: `Restored ${tickets.map(({ id }) => id).join(", ")}` };
     },
   },
   "question ask": {
@@ -617,11 +631,19 @@ export async function runCli(argv: string[], options: CliOptions): Promise<numbe
         }
         const { event, message: summary } = command.run({ positionals: parsed.positionals, values: parsed.values, state, cwd: options.cwd, root, mode });
         const added = command === commands.start ? "" : addedByOthersText(addedByOthers(state.events, state.dashboard, options.agentId), state.dashboard);
-        return { event: { ...event, by: options.agentId }, result: `${summary}${added}` };
+        return { event: [event].flat().map((draft) => ({ ...draft, by: options.agentId })), result: `${summary}${added}` };
       },
       (text) => saveRunCopy(root, text),
     );
-    out(message);
+    // A saved run keeps every ticket. The event is recorded by now, so a failed
+    // clearing doesn't fail the command; the next one tries again.
+    let notCleared = "";
+    if ((await historyFolder(root)) === null) {
+      await clearFinished(store.directory, now()).catch((error: Error) => {
+        notCleared = `\nCould not clear finished tickets: ${error.message}`;
+      });
+    }
+    out(message + notCleared);
     return 0;
   } catch (error) {
     if (error instanceof UsageError || error instanceof InvalidEvent) {
