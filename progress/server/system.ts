@@ -96,6 +96,13 @@ export async function makeFoldersIn(folder: string, name: string): Promise<strin
   return directory;
 }
 
+// Moves a file or folder to another name inside the same trusted folder.
+export async function moveIn(folder: string, name: string, newName: string): Promise<void> {
+  const target = await placeIn(folder, newName);
+  await mkdir(dirname(target), { recursive: true });
+  await rename(await placeIn(folder, name), target);
+}
+
 export async function removeIn(folder: string, name: string, { recursive = false } = {}): Promise<void> {
   await rm(await placeIn(folder, name), { recursive, force: true });
 }

@@ -3,13 +3,13 @@
 // one folder per worktree, so git never sees them and nothing needs hiding.
 // Only runs the user asks to save are written into the repo, one file per run.
 import { createHash } from "node:crypto";
-import { realpathSync } from "node:fs";
+import { existsSync, realpathSync } from "node:fs";
 import { readdir, realpath, stat } from "node:fs/promises";
 import { homedir } from "node:os";
 import { basename, join, normalize, resolve } from "node:path";
 import { latestRun, parseProgress } from "../shared/dashboard.ts";
 import { hasGitEntry, inGitFolder, outside } from "./paths.ts";
-import { makeFoldersIn, runProgram, writeFileIn } from "./system.ts";
+import { makeFoldersIn, moveIn, runProgram, writeFileIn } from "./system.ts";
 
 const SAVE_RUNS_KEY = "paseo-progress.saveRuns";
 
@@ -39,8 +39,40 @@ export function outsideDirectory(root: string, home = homedir()): string {
   try {
     real = realpathSync(root);
   } catch {}
-  const hash = createHash("sha1").update(real).digest("hex").slice(0, 8);
-  return join(stateRoot(home), `${basename(real)}-${hash}`);
+  return join(stateRoot(home), folderName(real));
+}
+
+function folderName(root: string): string {
+  return `${basename(root)}-${createHash("sha1").update(root).digest("hex").slice(0, 8)}`;
+}
+
+const REMOVED_FOLDER = "removed-worktrees";
+
+// Moves the folders of worktrees that Paseo made and has since removed into
+// one folder beside the others. Paseo keeps worktrees at
+// ~/.paseo/worktrees/<project>/<name>, and a folder's hash tells which project
+// its name belongs to. Any other folder stays.
+export async function clearRemovedWorktrees(now: Date, home = homedir()): Promise<void> {
+  const worktrees = join(home, ".paseo", "worktrees");
+  const projects = await foldersIn(worktrees);
+  for (const name of await foldersIn(stateRoot(home))) {
+    const roots = projects.map((project) => join(worktrees, project, name.replace(/-[0-9a-f]{8}$/, "")));
+    const root = roots.find((candidate) => folderName(candidate) === name);
+    if (!root || existsSync(root)) continue;
+    // Dated: a later worktree can have the same path.
+    await moveIn(stateRoot(home), name, join(REMOVED_FOLDER, `${name}-${now.toISOString().replace(/[:.]/g, "-")}`)).catch((error: NodeJS.ErrnoException) => {
+      // Another command moved it first.
+      if (error.code !== "ENOENT") throw error;
+    });
+  }
+}
+
+async function foldersIn(folder: string): Promise<string[]> {
+  const entries = await readdir(folder, { withFileTypes: true }).catch((error: NodeJS.ErrnoException) => {
+    if (error.code === "ENOENT") return [];
+    throw error;
+  });
+  return entries.filter((entry) => entry.isDirectory()).map((entry) => entry.name);
 }
 
 // The worktree's working files, always outside the repo. Progress never reads
@@ -155,10 +187,6 @@ export async function saveRunCopy(root: string, text: string): Promise<void> {
 export async function listFolders(root: string, folder: string): Promise<{ folder: string; folders: string[] }> {
   const checked = folder === "" ? { folder: "" } : checkFolder(folder);
   if ("error" in checked) throw new Error(checked.error);
-  const entries = await readdir(join(root, checked.folder), { withFileTypes: true }).catch((error: NodeJS.ErrnoException) => {
-    if (error.code === "ENOENT") return [];
-    throw error;
-  });
-  const folders = entries.filter((entry) => entry.isDirectory() && !inGitFolder(entry.name)).map((entry) => entry.name);
+  const folders = (await foldersIn(join(root, checked.folder))).filter((name) => !inGitFolder(name));
   return { folder: checked.folder, folders: folders.toSorted((a, b) => a.localeCompare(b)) };
 }

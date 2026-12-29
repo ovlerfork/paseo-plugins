@@ -2,6 +2,7 @@
 // dashboard the panel would get.
 import assert from "node:assert/strict";
 import { execFile } from "node:child_process";
+import { existsSync } from "node:fs";
 import { appendFile, mkdir, mkdtemp, readdir, readFile, readlink, realpath, rm, symlink, truncate, utimes, writeFile } from "node:fs/promises";
 import { hostname, tmpdir } from "node:os";
 import { basename, delimiter, dirname, join } from "node:path";
@@ -2548,7 +2549,6 @@ test("when git fails in a repo, the panel doesn't offer saving, and git is asked
   assert.equal(await inRepo(), true, "git answers once it works again");
 });
 
-const DAY = 24 * 60;
 const ids = (items: Array<{ id: string }>) => items.map(({ id }) => id);
 
 // Two agents on one run: T01 and T04 are finished, T02 is being worked on, and
@@ -2577,13 +2577,10 @@ async function sharedRun(t: TestContext) {
   return w;
 }
 
-test("finished tickets leave a shared run a day later, and unfinished work stays", async (t) => {
+const cleanBoard = (dashboard: Awaited<ReturnType<typeof readProgress>>["dashboard"]) => [ids(dashboard.tickets), ids(dashboard.activity), dashboard.issues];
+
+test("finished tickets leave a shared run by themselves, and unfinished work stays", async (t) => {
   const w = await sharedRun(t);
-  w.at(DAY + 9);
-  await w.runAs("two", "ticker", "set", "Working");
-  assert.deepEqual(ids((await w.dashboard()).dashboard.tickets), ["T01", "T02", "T03", "T04"]);
-  w.at(DAY + 12);
-  await w.runAs("two", "ticker", "set", "Still working");
   const { dashboard } = await w.dashboard();
   assert.deepEqual(
     dashboard.tickets.map(({ id, status }) => [id, status]),
@@ -2597,64 +2594,79 @@ test("finished tickets leave a shared run a day later, and unfinished work stays
   assert.match((await w.runAs("two", "ticket", "add", "Ticket 05", "--estimate", "30")).text, /^Added T05/, "a cleared id is not handed out again");
 });
 
-test("a cleared ticket's id still works and brings the ticket back whole, in its place", async (t) => {
+test("a cleared ticket's id still works, and reopening it brings it back whole, in its place", async (t) => {
   const w = await sharedRun(t);
-  const before = (await w.dashboard()).dashboard;
-  w.at(DAY + 12);
-  await w.runAs("two", "ticker", "set", "Working");
-  assert.equal((await w.runAs("one", "ticket", "update", "T04", "--status", "working")).code, 0);
+  w.at(20);
   assert.equal((await w.runAs("one", "activity", "add", "Checked again", "--ticket", "T01")).code, 0);
+  assert.deepEqual(cleanBoard((await w.dashboard()).dashboard), [["T02", "T03"], ["A2"], []]);
+  assert.equal((await w.runAs("one", "ticket", "update", "T01", "--status", "working")).code, 0);
   const { dashboard } = await w.dashboard();
-  assert.deepEqual(ids(dashboard.tickets), ["T01", "T02", "T03", "T04"]);
-  assert.deepEqual(dashboard.tickets[0], before.tickets[0]);
-  assert.equal(dashboard.tickets[3].status, "working");
+  assert.deepEqual(cleanBoard(dashboard), [["T01", "T02", "T03"], ["A3", "A2", "A1"], []]);
+  assert.deepEqual(ids(dashboard.deliverables), ["D2", "D1"]);
   assert.deepEqual(
-    [ids(dashboard.activity), ids(dashboard.deliverables)],
+    dashboard.tickets[0].history.map(({ status, note }) => [status, note]),
     [
-      ["A3", "A2", "A1"],
-      ["D2", "D1"],
+      ["not_started", undefined],
+      ["done", "Shipped"],
+      ["working", undefined],
     ],
   );
-  assert.deepEqual(dashboard.issues, []);
 });
 
-test("restored tickets stay another day and can be cleared and restored again", async (t) => {
+test("restored tickets stay until they are updated, and can be cleared and restored again", async (t) => {
   const w = await sharedRun(t);
-  const whole = ids((await w.dashboard()).dashboard.tickets);
-  for (const day of [1, 2]) {
-    w.at(day * DAY + 12);
-    await w.runAs("two", "ticker", "set", "Working");
-    assert.deepEqual(ids((await w.dashboard()).dashboard.tickets), ["T02", "T03"]);
+  for (const minute of [20, 30]) {
+    w.at(minute);
     assert.equal((await w.runAs("one", "ticket", "restore", "--all")).code, 0);
-    await w.runAs("two", "ticker", "set", "Working on");
-    const { dashboard } = await w.dashboard();
-    assert.deepEqual([ids(dashboard.tickets), ids(dashboard.activity), dashboard.issues], [whole, ["A2", "A1"], []]);
+    await w.runAs("two", "ticker", "set", "Working");
+    assert.deepEqual(cleanBoard((await w.dashboard()).dashboard), [["T01", "T02", "T03", "T04"], ["A2", "A1"], []]);
+    for (const id of ["T01", "T04"]) await w.runAs("one", "ticket", "update", id, "--status", "done");
+    assert.deepEqual(ids((await w.dashboard()).dashboard.tickets), ["T02", "T03"]);
   }
 });
 
-test("a ticket cleared while its ids were the newest can still be restored after newer ones, and removed tickets leave the file", async (t) => {
+test("a cleared ticket that is removed stays removed", async (t) => {
   const w = await sharedRun(t);
-  await w.runAs("one", "activity", "add", "Newest", "--ticket", "T04");
-  w.at(DAY + 13);
-  await w.runAs("two", "ticker", "set", "Working");
-  for (const title of ["Ticket 05", "Ticket 06"]) await w.runAs("two", "ticket", "add", title, "--estimate", "30");
-  await w.runAs("two", "ticket", "remove", "T05");
-  await w.runAs("two", "activity", "add", "Newer", "--ticket", "T02");
-  w.at(3 * DAY);
-  await w.runAs("two", "ticker", "set", "Working");
-  const text = await readFile(join(w.store, "progress.jsonl"), "utf8");
-  assert.deepEqual([text.includes("Ticket 04"), text.includes("Ticket 05")], [false, false]);
-  assert.match((await w.runAs("one", "ticket", "update", "T05", "--note", "Back")).text, /^No ticket T05/);
-  assert.equal((await w.runAs("one", "ticket", "restore", "--all")).code, 0);
+  w.at(20);
+  // T04 holds the newest id, so its lines leave the file later than T01's.
+  assert.equal((await w.runAs("one", "ticket", "remove", "T04")).code, 0);
+  assert.match((await w.runAs("one", "ticket", "update", "T04", "--status", "working")).text, /^No ticket T04/);
+  assert.equal((await w.runAs("one", "ticket", "restore", "--all")).text, "Restored T01");
+  assert.equal((await w.runAs("one", "ticket", "remove", "T01")).code, 0);
+  assert.match((await w.runAs("one", "ticket", "update", "T01", "--status", "working")).text, /^No ticket T01/);
+  assert.match((await w.runAs("one", "ticket", "restore", "--all")).text, /^No cleared tickets/);
+  assert.deepEqual((await w.dashboard()).dashboard.issues, []);
+  await w.runAs("two", "ticket", "add", "Ticket 05", "--estimate", "30");
+  assert.match((await w.runAs("one", "ticket", "restore", "--all")).text, /^No cleared tickets/);
   const { dashboard } = await w.dashboard();
-  assert.deepEqual(
-    [ids(dashboard.tickets), ids(dashboard.activity)],
-    [
-      ["T01", "T02", "T03", "T04", "T06"],
-      ["A4", "A3", "A2", "A1"],
-    ],
-  );
-  assert.deepEqual(dashboard.issues, []);
+  assert.deepEqual([ids(dashboard.tickets), dashboard.issues], [["T02", "T03", "T05"], []]);
+});
+
+test("a ticket cleared while its ids were the newest can still be restored after newer ones", async (t) => {
+  const w = await sharedRun(t);
+  w.at(20);
+  await w.runAs("one", "activity", "add", "Newest", "--ticket", "T04");
+  w.at(21);
+  await w.runAs("two", "ticket", "add", "Ticket 05", "--estimate", "30");
+  await w.runAs("two", "activity", "add", "Newer", "--ticket", "T02");
+  assert.ok(!(await readFile(join(w.store, "progress.jsonl"), "utf8")).includes("Ticket 04"));
+  assert.equal((await w.runAs("one", "ticket", "restore", "T01", "T04")).code, 0);
+  assert.deepEqual(cleanBoard((await w.dashboard()).dashboard), [["T01", "T02", "T03", "T04", "T05"], ["A4", "A3", "A2", "A1"], []]);
+});
+
+test("an agent whose last write was cleared hears only about tickets added since", async (t) => {
+  const w = await sharedRun(t);
+  w.at(20);
+  await w.runAs("two", "ticket", "add", "Ticket 05", "--estimate", "30", "--status", "done");
+  w.at(21);
+  assert.doesNotMatch((await w.runAs("two", "ticker", "set", "Working")).text, /Another session/);
+  await w.runAs("one", "ticket", "add", "Ticket 06", "--estimate", "30");
+  w.at(22);
+  await w.runAs("two", "ticket", "add", "Ticket 07", "--estimate", "30", "--status", "done");
+  assert.doesNotMatch((await w.runAs("two", "show")).text, /Another session/, "it heard about T06 when it added T07");
+  w.at(23);
+  await w.runAs("one", "ticket", "add", "Ticket 08", "--estimate", "30");
+  assert.match((await w.runAs("two", "show")).text, /Another session added a ticket since your last update:\n  T08/);
 });
 
 test("nothing is cleared from one agent's own run, a settled run, or a repo that saves runs", async (t) => {
@@ -2665,34 +2677,57 @@ test("nothing is cleared from one agent's own run, a settled run, or a repo that
   const settled = await sharedRun(t);
   await settled.runAs("two", "question", "answer", "Q1", "Blue");
   await settled.runAs("two", "ticket", "update", "T02", "--status", "done");
-  const saved = await sharedRun(t);
+  const saved = await worktree(t);
   await git(saved.directory, "config", "paseo-progress.saveRuns", "history");
-  for (const w of [own, settled, saved]) {
-    const before = ids((await w.dashboard()).dashboard.tickets);
-    w.at(2 * DAY);
+  await saved.runAs("one", "start", "Run");
+  await saved.runAs("one", "ticket", "add", "Ticket 01", "--estimate", "30", "--status", "done");
+  await saved.runAs("two", "ticket", "add", "Ticket 02", "--estimate", "30");
+  for (const [w, before] of [
+    [own, ["T01", "T02"]],
+    [settled, ["T02"]],
+    [saved, ["T01", "T02"]],
+  ] as const) {
     await w.runAs("two", "ticker", "set", "Later");
     assert.deepEqual(ids((await w.dashboard()).dashboard.tickets), before);
   }
 });
 
-test("an earlier shared run keeps only its unfinished tickets, and its cleared file goes after 30 days", async (t) => {
+test("an earlier shared run keeps only its unfinished tickets, and the rest stay in its cleared file", async (t) => {
   const w = await sharedRun(t);
+  await w.runAs("two", "question", "answer", "Q1", "Blue");
+  await w.runAs("two", "ticket", "update", "T02", "--status", "done");
   w.at(13);
   await w.runAs("one", "start", "Next run");
-  w.at(DAY + 12);
-  await w.runAs("one", "ticker", "set", "Working");
   const text = await readFile(join(w.store, "progress.jsonl"), "utf8");
-  assert.deepEqual([text.includes("Ticket 01"), text.includes("Ticket 02")], [false, true]);
-  const files = async () => (await readdir(w.store)).filter((name) => name.startsWith("cleared-"));
-  const [first] = await files();
-  assert.match(await readFile(join(w.store, first), "utf8"), /Ticket 01/);
-  await utimes(join(w.store, first), minutes(0), minutes(0));
-  for (const agent of ["one", "two"]) await w.runAs(agent, "ticket", "add", "Ticket", "--estimate", "30", "--status", agent === "one" ? "done" : "working");
-  w.at(31 * DAY);
-  await w.runAs("one", "ticker", "set", "Working");
-  const left = await files();
-  assert.equal(left.length, 1);
-  assert.notEqual(left[0], first);
+  assert.ok(!text.includes("Ticket 0"));
+  const [first, ...others] = (await readdir(w.store)).filter((name) => name.startsWith("cleared-"));
+  const cleared = await readFile(join(w.store, first), "utf8");
+  assert.deepEqual(
+    [1, 2, 3, 4].map((ticket) => cleared.includes(`Ticket 0${ticket}`)),
+    [true, true, true, true],
+  );
+  assert.deepEqual(others, []);
+});
+
+test("the board of a removed Paseo worktree moves aside, and every other board stays", async (t) => {
+  const project = join(HOME, ".paseo", "worktrees", "abc123");
+  const elsewhere = join(HOME, "elsewhere");
+  const roots = [join(project, "gone"), join(project, "kept"), join(elsewhere, "gone")];
+  t.after(() => Promise.all([rm(project, { recursive: true }), rm(elsewhere, { recursive: true })]));
+  for (const root of roots) {
+    await mkdir(root, { recursive: true });
+    assert.equal(await runCli(["start", `Run in ${root}`], { cwd: root, out: () => {} }), 0);
+  }
+  const stores = roots.map((root) => outsideDirectory(root));
+  await rm(roots[0], { recursive: true });
+  await rm(roots[2], { recursive: true });
+  assert.equal(await runCli(["ticker", "set", "Working"], { cwd: roots[1], now: () => minutes(0), out: () => {} }), 0);
+  assert.deepEqual(
+    stores.map((store) => existsSync(store)),
+    [false, true, true],
+  );
+  const moved = join(dirname(stores[0]), "removed-worktrees", `${basename(stores[0])}-2026-09-27T19-59-00-000Z`);
+  assert.match(await readFile(join(moved, "progress.jsonl"), "utf8"), /Run in /);
 });
 
 test("commands that run while finished tickets are cleared lose nothing", async (t) => {
@@ -2709,9 +2744,9 @@ test("commands that run while finished tickets are cleared lose nothing", async 
         });
     }),
   ).finally(() => (state.writing = false));
-  while (state.writing) await clearFinished(w.store, new Date(), 0);
+  while (state.writing) await clearFinished(w.store, new Date());
   await writers;
-  await clearFinished(w.store, new Date(), 0);
+  await clearFinished(w.store, new Date());
   assert.deepEqual(ids((await w.dashboard()).dashboard.tickets), ["T02", "T03"]);
   await w.runAs("one", "ticket", "restore", "--all");
   const { dashboard } = await w.dashboard();

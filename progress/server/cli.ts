@@ -7,10 +7,19 @@ import { parseArgs } from "node:util";
 import { isSettled, type Dashboard, type NextIds, type Ticket } from "../shared/dashboard.ts";
 import { DELIVERABLE_KINDS, TICKET_STATUSES, type FileLink, type ProgressEvent } from "../shared/events.ts";
 import { QUESTION_MODE_RULES, type QuestionMode } from "../shared/question-modes.ts";
-import { appendProgress, clearFinished, InvalidEvent, readLatestRun, readProgress, type ClearedTickets, type EventDraft } from "./progress-file.ts";
+import {
+  appendProgress,
+  clearFinished,
+  InvalidEvent,
+  lastClearedBy,
+  readLatestRun,
+  readProgress,
+  type ClearedTickets,
+  type EventDraft,
+} from "./progress-file.ts";
 import { outside, progressRoot } from "./paths.ts";
 import { installLauncher } from "./launcher.ts";
-import { findStore, historyFolder, saveRunCopy } from "./store.ts";
+import { clearRemovedWorktrees, findStore, historyFolder, saveRunCopy } from "./store.ts";
 import { readQuestionMode } from "./question-mode.ts";
 import { dashboardText } from "../shared/show.ts";
 import { formatMinutes } from "../shared/format.ts";
@@ -164,11 +173,14 @@ function unfinishedWork(dashboard: Dashboard): string[] {
 
 // Tickets another session added since this agent last wrote to the run, still
 // to do. Nothing until the agent has written to the run: it reads `show` first.
-function addedByOthers(events: ProgressEvent[], dashboard: Dashboard, agentId: string | undefined): Ticket[] {
+// Its last write may have been cleared with a finished ticket.
+function addedByOthers(directory: string, events: ProgressEvent[], dashboard: Dashboard, agentId: string | undefined): Ticket[] {
   if (!agentId) return [];
   const since = events.findLastIndex((event) => event.by === agentId);
-  if (since === -1) return [];
-  const added = new Set(events.slice(since + 1).flatMap((event) => (event.type === "ticket.add" && event.by !== agentId ? [event.id] : [])));
+  const cleared = lastClearedBy(directory, events, agentId);
+  if (since === -1 && !cleared) return [];
+  const later = events.slice(since + 1).filter((event) => !cleared || event.ts > cleared);
+  const added = new Set(later.flatMap((event) => (event.type === "ticket.add" && event.by !== agentId ? [event.id] : [])));
   return dashboard.tickets.filter((ticket) => added.has(ticket.id) && !isSettled(ticket));
 }
 
@@ -294,13 +306,13 @@ const commands: Record<string, Command> = {
   "ticket restore": {
     usage: `ticket restore <id> ... | --all`,
     summary:
-      "Bring back finished tickets that were cleared from a run several agents share, with their notes, activity and deliverables. They stay for another day. Updating a cleared ticket brings it back too.",
+      "Bring back finished tickets that were cleared from a run several agents share, with their notes, activity and deliverables. They stay until they are updated again. Moving a cleared ticket back to an unfinished status brings it back too.",
     options: { all: { type: "boolean" } },
     run({ positionals, values, state }) {
       const ids = values.all ? state.cleared.ids() : positionals;
       if (!ids.length) throw new UsageError(values.all ? "No cleared tickets in this run." : "Missing ticket id.");
       const tickets = ids.map((id) => existingTicket(state, id));
-      // The update restarts the time a finished ticket stays.
+      // An update that changes nothing keeps a finished ticket from being cleared again.
       return { event: tickets.map(({ id }) => ({ type: "ticket.update", id })), message: `Restored ${tickets.map(({ id }) => id).join(", ")}` };
     },
   },
@@ -592,7 +604,7 @@ export async function runCli(argv: string[], options: CliOptions): Promise<numbe
       const root = progressRoot(options.cwd, options.agentCwd);
       const store = await findStore(root);
       const { dashboard } = await readProgress(store.directory, now());
-      const added = addedByOthersText(addedByOthers(await readLatestRun(store.directory), dashboard, options.agentId), dashboard);
+      const added = addedByOthersText(addedByOthers(store.directory, await readLatestRun(store.directory), dashboard, options.agentId), dashboard);
       out(`Worktree: ${root}\n${modeLine(await readQuestionMode())}\n\n${dashboardText(dashboard, now().getTime())}${added}`);
       return 0;
     }
@@ -630,7 +642,8 @@ export async function runCli(argv: string[], options: CliOptions): Promise<numbe
           throw new UsageError(`The run "${state.dashboard.run!.title}" is finished. Start new work with: ${USAGE_NAME} start "<title>"`);
         }
         const { event, message: summary } = command.run({ positionals: parsed.positionals, values: parsed.values, state, cwd: options.cwd, root, mode });
-        const added = command === commands.start ? "" : addedByOthersText(addedByOthers(state.events, state.dashboard, options.agentId), state.dashboard);
+        const added =
+          command === commands.start ? "" : addedByOthersText(addedByOthers(store.directory, state.events, state.dashboard, options.agentId), state.dashboard);
         return { event: [event].flat().map((draft) => ({ ...draft, by: options.agentId })), result: `${summary}${added}` };
       },
       (text) => saveRunCopy(root, text),
@@ -638,10 +651,11 @@ export async function runCli(argv: string[], options: CliOptions): Promise<numbe
     // A saved run keeps every ticket. The event is recorded by now, so a failed
     // clearing doesn't fail the command; the next one tries again.
     let notCleared = "";
-    if ((await historyFolder(root)) === null) {
-      await clearFinished(store.directory, now()).catch((error: Error) => {
-        notCleared = `\nCould not clear finished tickets: ${error.message}`;
-      });
+    try {
+      if ((await historyFolder(root)) === null) await clearFinished(store.directory, now());
+      await clearRemovedWorktrees(now());
+    } catch (error) {
+      notCleared = `\nCould not clear finished work: ${(error as Error).message}`;
     }
     out(message + notCleared);
     return 0;

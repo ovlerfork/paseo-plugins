@@ -7,9 +7,9 @@ import { access, readdir, readFile, stat } from "node:fs/promises";
 import { join } from "node:path";
 import { EMPTY_DASHBOARD, latestRun, parseProgress, reduceProgress, type Dashboard, type NextIds, type ParsedLine, type Ticket } from "../shared/dashboard.ts";
 import { EVENT_VERSION, eventSchema, PANEL_OPENED_NAME, PROGRESS_FILE_NAME, type ProgressEvent } from "../shared/events.ts";
-import { CLEAR_AFTER_MS, CLEARED_KEPT_MS, CLEARED_NAME, clearedFileName, clearedTicketLines, clearText, withLinesBack } from "./cleared.ts";
+import { CLEARED_NAME, clearedFileName, clearedTicketLines, clearText, heldIdLines, withLinesBack } from "./cleared.ts";
 import { withLock } from "./lock.ts";
-import { appendFileIn, makeFolder, removeIn, writeFileIn } from "./system.ts";
+import { appendFileIn, makeFolder, writeFileIn } from "./system.ts";
 
 const LOCK_NAME = `${PROGRESS_FILE_NAME}.lock`;
 
@@ -62,6 +62,17 @@ export async function readLatestRun(directory: string): Promise<ProgressEvent[]>
   return latestRun((await readParsed(directory))?.events ?? []).map(({ event }) => event);
 }
 
+// When the agent last wrote one of the current run's cleared lines.
+export function lastClearedBy(directory: string, run: ProgressEvent[], agentId: string): string | undefined {
+  const mark = `"by":${JSON.stringify(agentId)}`;
+  const lines = readClearedSync(directory, clearedFileName(run)).split("\n");
+  return lines
+    .filter((line) => line.includes(mark))
+    .map((line) => (JSON.parse(line) as ProgressEvent).ts)
+    .toSorted()
+    .at(-1);
+}
+
 // Appends what `write` builds from the file as it is now. Commands
 // that run at once take turns, so each sees the others' events and no two hand
 // out the same id. `write` may throw to append nothing.
@@ -82,9 +93,17 @@ export async function appendProgress<T>(
     const parsed = parseProgress(text);
     const { dashboard, nextIds } = reduceProgress(parsed, now());
     const run = latestRun(parsed.events);
+    const events = run.map(({ event }) => event);
     const back: ProgressEvent[] = [];
     let clearedEvents: ParsedLine[] | undefined;
-    const readCleared = () => (clearedEvents ??= parseProgress(readClearedSync(directory, clearedFileName(run))).events);
+    // The cleared lines, then what the run says about the same tickets now: one
+    // brought back and removed is gone, though its cleared lines are still there.
+    const readCleared = () => {
+      if (clearedEvents) return clearedEvents;
+      const held = heldIdLines(run);
+      const saved = parseProgress(readClearedSync(directory, clearedFileName(events))).events;
+      return (clearedEvents = [...saved, ...run.filter(({ line, event }) => event.type !== "run.start" && !held.has(line))]);
+    };
     const cleared: ClearedTickets = {
       ids() {
         const { tickets } = reduceProgress({ events: readCleared(), issues: [] }, now()).dashboard;
@@ -99,7 +118,7 @@ export async function appendProgress<T>(
         return ticket;
       },
     };
-    const { event, result } = write({ dashboard, nextIds, events: run.map((line) => line.event), cleared });
+    const { event, result } = write({ dashboard, nextIds, events, cleared });
     const lines = [event].flat().map((draft) => {
       const checked = eventSchema.safeParse({ v: EVENT_VERSION, ts: now().toISOString(), ...withoutUndefined(draft) });
       if (!checked.success) {
@@ -122,25 +141,19 @@ export async function appendProgress<T>(
   });
 }
 
-// Clears tickets that finished at least `afterMs` ago from runs several agents
-// share. Their lines move to a file per run beside the progress file, so an
-// agent that still holds a cleared ticket's id can update it.
-export async function clearFinished(directory: string, now: Date, afterMs = CLEAR_AFTER_MS): Promise<void> {
+// Clears finished tickets from runs several agents share. Their lines move to a
+// file per run beside the progress file, so an agent that still holds a cleared
+// ticket's id can update it.
+export async function clearFinished(directory: string, now: Date): Promise<void> {
   await withLock(directory, LOCK_NAME, async () => {
     const text = (await readText(directory)) ?? "";
     const { events } = parseProgress(text);
     const files = (await readdir(directory)).filter((name) => CLEARED_NAME.test(name));
-    const clearing = clearText(text, events, files, now, afterMs);
+    const clearing = clearText(text, events, files, now);
     if (!clearing) return;
     // Saved first: a crash in between leaves a line in both files, never in neither.
     for (const [name, lines] of clearing.cleared) await writeFileIn(directory, name, readClearedSync(directory, name) + lines, { atomic: true });
     await replaceText(directory, text, clearing.text);
-    const current = clearedFileName(latestRun(events));
-    for (const name of files) {
-      if (name === current || clearing.cleared.has(name)) continue;
-      const { mtimeMs } = await stat(join(directory, name));
-      if (mtimeMs < now.getTime() - CLEARED_KEPT_MS) await removeIn(directory, name);
-    }
   });
 }
 
