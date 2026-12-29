@@ -280,13 +280,9 @@ export function QuestionState({ colors, question }: { colors: Colors; question: 
   );
 }
 
-export function QuestionDetail({
-  colors,
-  question,
-  now,
-  root,
+function QuestionDetail({
   onAnswered,
-  onOpenAttachment,
+  ...props
 }: {
   colors: Colors;
   question: Question;
@@ -295,7 +291,7 @@ export function QuestionDetail({
   onAnswered?(): void;
   onOpenAttachment(attachment: Attachment, group: Attachment[]): void;
 }) {
-  const { messages: m } = useProgressLanguage();
+  const { colors, question, root } = props;
   return (
     <View style={{ gap: 8, paddingTop: 2 }}>
       {question.answer ? (
@@ -304,8 +300,37 @@ export function QuestionDetail({
           <SettledOptions colors={colors} question={question} />
         </>
       ) : (
-        <AnswerForm key={question.id} colors={colors} question={question} directory={root} onAnswered={onAnswered} />
+        <AnswerForm key={question.id} colors={colors} question={question} directory={root} onAnswered={onAnswered}>
+          {(options, reply) => (
+            <>
+              {options}
+              {reply}
+            </>
+          )}
+        </AnswerForm>
       )}
+      <QuestionBackground {...props} />
+    </View>
+  );
+}
+
+// What the agent wrote and attached for the question, and when it asked.
+export function QuestionBackground({
+  colors,
+  question,
+  now,
+  root,
+  onOpenAttachment,
+}: {
+  colors: Colors;
+  question: Question;
+  now: number;
+  root: string;
+  onOpenAttachment(attachment: Attachment, group: Attachment[]): void;
+}) {
+  const { messages: m } = useProgressLanguage();
+  return (
+    <View style={{ gap: 8 }}>
       {question.background ? <Markdown>{question.background}</Markdown> : null}
       <AttachmentList colors={colors} attachments={questionAttachments(question)} root={root} onOpen={onOpenAttachment} />
       <Text style={{ color: colors.foregroundMuted, fontSize: 11, lineHeight: 16 }}>

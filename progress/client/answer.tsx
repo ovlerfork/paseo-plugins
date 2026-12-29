@@ -55,7 +55,12 @@ function useReport() {
   };
 }
 
-export function AnswerForm({ onAnswered, ...props }: Props & { onAnswered?(): void }) {
+// `children` lays out the options and, under them, the box with Send.
+export function AnswerForm({
+  onAnswered,
+  children,
+  ...props
+}: Props & { onAnswered?(): void; children(options: React.ReactNode, reply: React.ReactNode): React.ReactNode }) {
   const { colors, question, directory } = props;
   const { messages: m } = useProgressLanguage();
   const answer = useRpc(answerQuestion);
@@ -83,24 +88,24 @@ export function AnswerForm({ onAnswered, ...props }: Props & { onAnswered?(): vo
     setSending(false);
     if (sent) onAnswered?.();
   };
-  return (
+  const options = question.options.length ? (
+    <View accessibilityRole="radiogroup" style={{ gap: 8 }}>
+      {question.options.map((entry) => (
+        <Choice key={entry.letter} colors={colors} checked={choice === entry.letter} onPress={() => pick(entry.letter)} mark={entry.letter}>
+          <Text style={{ color: colors.foreground, fontSize: 13, lineHeight: 18 }}>
+            {entry.label}
+            {entry.letter === question.recommended ? <Text style={{ color: colors.accent }}>{"  " + m.recommended}</Text> : null}
+          </Text>
+          {entry.consequence ? <Text style={{ color: colors.foregroundMuted, fontSize: 12, lineHeight: 17 }}>{entry.consequence}</Text> : null}
+        </Choice>
+      ))}
+      <Choice colors={colors} checked={choice === OWN} onPress={() => pick(OWN)}>
+        <Text style={{ color: colors.foreground, fontSize: 13, lineHeight: 18 }}>{m.ownAnswer}</Text>
+      </Choice>
+    </View>
+  ) : null;
+  const reply = (
     <View style={{ gap: 8 }}>
-      {question.options.length ? (
-        <View accessibilityRole="radiogroup" style={{ gap: 8 }}>
-          {question.options.map((entry) => (
-            <Choice key={entry.letter} colors={colors} checked={choice === entry.letter} onPress={() => pick(entry.letter)} mark={entry.letter}>
-              <Text style={{ color: colors.foreground, fontSize: 13, lineHeight: 18 }}>
-                {entry.label}
-                {entry.letter === question.recommended ? <Text style={{ color: colors.accent }}>{"  " + m.recommended}</Text> : null}
-              </Text>
-              {entry.consequence ? <Text style={{ color: colors.foregroundMuted, fontSize: 12, lineHeight: 17 }}>{entry.consequence}</Text> : null}
-            </Choice>
-          ))}
-          <Choice colors={colors} checked={choice === OWN} onPress={() => pick(OWN)}>
-            <Text style={{ color: colors.foreground, fontSize: 13, lineHeight: 18 }}>{m.ownAnswer}</Text>
-          </Choice>
-        </View>
-      ) : null}
       <TextInput
         ref={input}
         accessibilityLabel={m.answerInput}
@@ -147,6 +152,7 @@ export function AnswerForm({ onAnswered, ...props }: Props & { onAnswered?(): vo
       </View>
     </View>
   );
+  return children(options, reply);
 }
 
 // One line for the agents that get it themselves, and one for each where something else happens.

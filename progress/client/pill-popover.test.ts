@@ -58,7 +58,6 @@ function popover(questions: string[]) {
       dashboard,
       workspaceId: "w",
       root: "/repo",
-      compact: false,
       touch: false,
       onSurface1: true,
       onOpenAttachment() {},
@@ -71,7 +70,7 @@ function popover(questions: string[]) {
     const listHookCursor = cursor;
     const drawList = () => {
       cursor = listHookCursor;
-      const element = find(tree, (props) => "maxHeight" in props)!;
+      const element = find(shown!.props.children("options", "reply"), (props) => "surface" in props)!;
       const drawn = (element.type as (props: unknown) => Element)(element.props);
       const scroll = find(drawn, (props) => "onScroll" in props)!.props;
       const fade = drawn.props.children[1] as Element | null;

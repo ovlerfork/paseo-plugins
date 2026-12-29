@@ -204,6 +204,10 @@ The progress file, `progress.jsonl`, holds one JSON event per line, each with a 
 
 ## Changelog
 
+### 1.16.1
+
+- [Fixed] **Send stays in view above the message box.** In the pill's popover, the box for your answer and **Send** stay put while a long question scrolls, on phones too, and the content no longer touches the edge.
+
 ### 1.16.0
 
 - [New] **One dashboard for a task and everything below it.** When agents start other agents, each ticket shows the tickets below it, how many are done and what is being worked on. The panel of your workspace includes the ones that run in other worktrees.

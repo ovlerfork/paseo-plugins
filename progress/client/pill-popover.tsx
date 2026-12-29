@@ -8,7 +8,8 @@ import { PressScale } from "./motion";
 import { type Attachment, isPreviewable, useAttachmentOpener } from "./attachments";
 import { StackedDialog } from "./dialog-stack";
 import { galleryFiles } from "./preview";
-import { QuestionDetail, QuestionState } from "./questions";
+import { AnswerForm } from "./answer";
+import { QuestionBackground, QuestionState } from "./questions";
 import { errorText } from "./errors";
 import { raised, withAlpha } from "./surfaces";
 import { useProgressLanguage } from "./language";
@@ -16,10 +17,6 @@ import { useProgressLanguage } from "./language";
 type Colors = PluginButtonContentProps["theme"]["colors"];
 type Question = Dashboard["questions"]["open"][number];
 
-// On desktop, Paseo caps the popover at 440px and scrolls all of it, padding included. The
-// list scrolls on its own below that cap so Open Progress stays in view.
-const LIST_MAX_HEIGHT = 340;
-const HEADER_GAP = 12;
 const TOUCH_TARGET = 44;
 
 // Paseo unmounts the popover when it closes, so reopening comes back to where the user was.
@@ -49,14 +46,13 @@ export function AttentionPopover({ theme, host, layout, workspaceId, close, open
     onPreview: (attachment) => setPreviewing({ attachment, group: galleryFiles(group.current) }),
   });
   return (
-    <View style={{ width: 360, maxWidth: "100%", gap: 8 }}>
+    <View style={{ width: layout.compact ? "100%" : 384, flexShrink: 1, minHeight: 0, gap: 8, padding: 12 }}>
       {dashboard ? (
         <AttentionList
           colors={colors}
           dashboard={dashboard}
           workspaceId={workspaceId}
           root={root}
-          compact={layout.compact}
           touch={touch}
           onSurface1={onSurface1}
           onOpenAttachment={(attachment, from) => {
@@ -106,22 +102,20 @@ export function AttentionPopover({ theme, host, layout, workspaceId, close, open
   );
 }
 
-// On a phone the popover is a sheet that already scrolls, and sizes itself to
-// whichever scroll view reports last. Paseo 0.10.1 turns a ScrollView inside it
-// into one of those, so a short list would shrink the sheet to its title.
-function List({ compact, maxHeight, surface, children }: { compact: boolean; maxHeight: number; surface: string; children: React.ReactNode }) {
+// Takes the height that is left between what stays in view above and below it.
+// Paseo caps the popover, and a phone's sheet, and scrolls neither.
+function List({ surface, children }: { surface: string; children: React.ReactNode }) {
   const [moreBelow, setMoreBelow] = useState(false);
   const size = useRef({ viewport: 0, content: 0, offset: 0 });
-  if (compact) return <View style={{ gap: 12 }}>{children}</View>;
   const measure = (next: Partial<typeof size.current>) => {
     const s = Object.assign(size.current, next);
     const below = s.offset + s.viewport < s.content - 1;
     if (below !== moreBelow) setMoreBelow(below);
   };
   return (
-    <View style={{ position: "relative" }}>
+    <View style={{ position: "relative", flexShrink: 1, minHeight: 0 }}>
       <ScrollView
-        style={{ maxHeight }}
+        style={{ flexGrow: 0, flexShrink: 1 }}
         contentContainerStyle={{ gap: 12 }}
         scrollEventThrottle={16}
         onLayout={(event) => measure({ viewport: event.nativeEvent.layout.height })}
@@ -153,7 +147,6 @@ export function AttentionList({
   dashboard,
   workspaceId,
   root,
-  compact,
   touch,
   onSurface1,
   onOpenAttachment,
@@ -163,7 +156,6 @@ export function AttentionList({
   workspaceId: string;
   // The worktree root the attachments' paths are relative to.
   root: string;
-  compact: boolean;
   touch: boolean;
   onSurface1: boolean;
   onOpenAttachment(attachment: Attachment, group: Attachment[]): void;
@@ -186,8 +178,25 @@ export function AttentionList({
   const step = { colors, touch, onSurface1, onPress: show };
   const stepping = open.length > 1;
   const position = m.questionPosition(open.length);
+  const stuck = dashboard.stuck.length ? (
+    <View style={{ gap: 4 }}>
+      <View style={{ flexDirection: "row", alignItems: "center", gap: 6 }}>
+        <Icon name="OctagonAlert" size={12} color={colors.statusDanger} />
+        <Text style={{ color: colors.statusDanger, fontSize: 12, lineHeight: 17, fontWeight: "600" }}>{m.stuck}</Text>
+      </View>
+      {dashboard.stuck.map((item) => (
+        <Text key={item.key} style={{ color: colors.foreground, fontSize: 12, lineHeight: 17 }}>
+          {item.title}
+          <Text style={{ color: colors.foregroundMuted }}>
+            {item.kind === "overdue" ? m.overdueAside : item.kind === "blocked" ? m.blockedAside(item.note) : ""}
+          </Text>
+        </Text>
+      ))}
+    </View>
+  ) : null;
+  const surface = onSurface1 ? colors.surface1 : colors.surface0;
   return (
-    <View style={{ gap: HEADER_GAP }}>
+    <View style={{ flexShrink: 1, minHeight: 0, gap: 12 }}>
       {stepping ? (
         <View style={{ flexDirection: "row", alignItems: "center", justifyContent: "space-between", gap: 8 }}>
           <Text style={{ color: colors.foregroundMuted, fontSize: 12, lineHeight: 17, fontVariant: ["tabular-nums"] }}>
@@ -201,48 +210,30 @@ export function AttentionList({
           </View>
         </View>
       ) : null}
-      <List
-        key={question?.id}
-        compact={compact}
-        surface={onSurface1 ? colors.surface1 : colors.surface0}
-        maxHeight={stepping ? LIST_MAX_HEIGHT - stepSize(touch) - HEADER_GAP : LIST_MAX_HEIGHT}
-      >
-        {question ? (
-          <View style={{ gap: 6 }}>
-            <View style={{ flexDirection: "row", alignItems: "flex-start", gap: 8 }}>
-              <Text style={{ color: colors.foreground, fontSize: 13, lineHeight: 19, fontWeight: "600" }}>{question.id}</Text>
-              <View style={{ flex: 1, minWidth: 0, gap: 2 }}>
-                <Text style={{ color: colors.foreground, fontSize: 13, lineHeight: 19 }}>{question.question}</Text>
-                <QuestionState colors={colors} question={question} />
-              </View>
-            </View>
-            <QuestionDetail
-              colors={colors}
-              question={question}
-              now={now}
-              root={root}
-              onOpenAttachment={onOpenAttachment}
-              onAnswered={() => open[index + 1] && show(open[index + 1])}
-            />
-          </View>
-        ) : null}
-        {dashboard.stuck.length ? (
-          <View style={{ gap: 4 }}>
-            <View style={{ flexDirection: "row", alignItems: "center", gap: 6 }}>
-              <Icon name="OctagonAlert" size={12} color={colors.statusDanger} />
-              <Text style={{ color: colors.statusDanger, fontSize: 12, lineHeight: 17, fontWeight: "600" }}>{m.stuck}</Text>
-            </View>
-            {dashboard.stuck.map((item) => (
-              <Text key={item.key} style={{ color: colors.foreground, fontSize: 12, lineHeight: 17 }}>
-                {item.title}
-                <Text style={{ color: colors.foregroundMuted }}>
-                  {item.kind === "overdue" ? m.overdueAside : item.kind === "blocked" ? m.blockedAside(item.note) : ""}
-                </Text>
-              </Text>
-            ))}
-          </View>
-        ) : null}
-      </List>
+      {question ? (
+        <AnswerForm key={question.id} colors={colors} question={question} directory={root} onAnswered={() => open[index + 1] && show(open[index + 1])}>
+          {(options, reply) => (
+            <>
+              <List surface={surface}>
+                <View style={{ flexDirection: "row", alignItems: "flex-start", gap: 8 }}>
+                  <Text style={{ color: colors.foreground, fontSize: 13, lineHeight: 19, fontWeight: "600" }}>{question.id}</Text>
+                  <View style={{ flex: 1, minWidth: 0, gap: 2 }}>
+                    <Text style={{ color: colors.foreground, fontSize: 13, lineHeight: 19 }}>{question.question}</Text>
+                    <QuestionState colors={colors} question={question} />
+                  </View>
+                </View>
+                {options}
+                <QuestionBackground colors={colors} question={question} now={now} root={root} onOpenAttachment={onOpenAttachment} />
+                {stuck}
+              </List>
+              {/* Stays in view, however long the question is. */}
+              {reply}
+            </>
+          )}
+        </AnswerForm>
+      ) : (
+        <List surface={surface}>{stuck}</List>
+      )}
     </View>
   );
 }

@@ -76,7 +76,7 @@ function form(asked: Record<string, unknown> = question, { waiting = [painter], 
   const colors = new Proxy({}, { get: () => "#112233" });
   const draw = () => {
     slot = 0;
-    return AnswerForm({ colors, question: asked, directory: "/elsewhere", onAnswered: () => answered++ });
+    return AnswerForm({ colors, question: asked, directory: "/elsewhere", onAnswered: () => answered++, children: (...parts: unknown[]) => parts });
   };
   const box = () => all(draw(), (props) => "onChangeText" in props)[0].props;
   return {
