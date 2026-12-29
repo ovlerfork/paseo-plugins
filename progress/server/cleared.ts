@@ -4,6 +4,7 @@
 import { isSettled, latestRun, reduceProgress, type ParsedLine, type Ticket } from "../shared/dashboard.ts";
 import { EVENT_VERSION, type ProgressEvent } from "../shared/events.ts";
 import { unsent } from "../shared/questions.ts";
+import { recordedIn } from "./agents.ts";
 
 export const CLEARED_NAME = /^cleared-.+\.jsonl$/;
 
@@ -119,10 +120,14 @@ function hasNewDeliverable(own: ParsedLine[], deliverables: Set<string>): boolea
 
 // The tickets opened by an agent whose own task, one another agent opened for
 // it, is not finished. They are parts of that task, which the panel counts.
+// The user's own sessions, which no agent started, have no such task.
 function partsOfOpenTasks(run: ParsedLine[], tickets: Ticket[]): Set<string> {
   const openedBy = new Map(run.flatMap(({ event }) => (event.type === "ticket.add" ? [[event.id, event.by] as const] : [])));
+  const agents = recordedIn(run.map(({ event }) => event));
   const onTask = new Set(
-    tickets.flatMap((ticket) => (!isSettled(ticket) && ticket.ownerId !== openedBy.get(ticket.id) ? [ticket.ownerId] : [])),
+    tickets.flatMap((ticket) =>
+      !isSettled(ticket) && ticket.ownerId !== openedBy.get(ticket.id) && agents.get(ticket.ownerId ?? "")?.parent ? [ticket.ownerId] : [],
+    ),
   );
   return new Set(
     tickets.flatMap(({ id }) => {

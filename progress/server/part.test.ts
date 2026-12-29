@@ -138,6 +138,23 @@ async function runIn(cwd: string, agentId: string, ...argv: string[]) {
   assert.equal(await runCli(argv, { cwd, agentId, out: () => {} }), 0, argv.join(" "));
 }
 
+test("an unfinished task keeps the finished parts its agent opened; a user's session named on a ticket keeps none", async (t) => {
+  record(...AGENTS);
+  const b = await board(t);
+  const left = async () => [...(await b.run(undefined, ["show"])).matchAll(/^ {2}(T\d+) /gm)].map((match) => match[1]);
+  // As `dispatch` leaves it: the task opened by the parent and given to the child.
+  await b.run("user", ["ticket", "update", "T01", "--owner", "coord"]);
+  await b.run("one", ["ticket", "update", "T02", "--status", "done"]);
+  assert.deepEqual(await left(), ALL);
+  // An agent the user's session started opens a ticket and names the session on it.
+  await b.run("solo", ["ticket", "add", "Follow-up", "--estimate", "30", "--owner", "user"]);
+  await b.run("solo", ["ticket", "update", "T05", "--status", "done"]);
+  await b.run("user", ["ticket", "update", "T04", "--status", "done"]);
+  assert.deepEqual(await left(), ["T01", "T02", "T03", "T06"]);
+  await b.run("coord", ["ticket", "update", "T01", "--status", "done"]);
+  assert.deepEqual(await left(), ["T03", "T06"]);
+});
+
 test("a panel gets the tickets below its own from other worktrees, and a new version when one of them changes", async (t) => {
   const here = await mkdtemp(join(tmpdir(), "progress-"));
   const there = await mkdtemp(join(tmpdir(), "progress-"));

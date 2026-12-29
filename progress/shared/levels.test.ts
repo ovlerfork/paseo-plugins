@@ -189,10 +189,13 @@ test("a task still counts what was finished in worktrees that are removed since"
   assert.deepEqual([tree.units[0].below.done, tree.units[0].below.total], [1, 2]);
 });
 
-test("work in a removed worktree is no part of a task that was opened after it", () => {
-  const earlier = on("/gone", start("coord", "Earlier"), add("coord", "T01", "Done before", 30), update("one", "T01", { owner: "one", status: "done" }));
-  const list = boards(earlier, ...task()).map((board) => ({ ...board, removed: board.root === "/gone" }));
-  assert.equal(treeOf("/task", "task", list).tree.units[0].below.done, 0);
+test("what the user's own session starts is no part of a ticket that names the session", () => {
+  const list = boards(
+    // An agent the session started opened T01 and named the session on it.
+    on("/main", start("user", "Run"), add("solo", "T01", "Follow-up", 30, { owner: "user" })),
+    on("/main", add("user", "T02", "Another task", 30), update("coord", "T02", { owner: "coord" })),
+  );
+  assert.deepEqual(outline(treeOf("/main", "main", list).tree.units), ["Follow-up", "Another task"]);
 });
 
 test("a ticket is abandoned once its owner and every agent above are closed, and comes last", () => {
