@@ -2731,9 +2731,9 @@ test("commands that run while finished tickets are cleared lose nothing", async 
         });
     }),
   ).finally(() => (state.writing = false));
-  while (state.writing) await clearFinished(w.store, new Date());
+  while (state.writing) await clearFinished(w.store, new Date(), () => false);
   await writers;
-  await clearFinished(w.store, new Date());
+  await clearFinished(w.store, new Date(), () => false);
   assert.deepEqual(ids((await w.dashboard()).dashboard.tickets), ["T02", "T03"]);
   await w.runAs("one", "ticket", "restore", "--all");
   const { dashboard } = await w.dashboard();

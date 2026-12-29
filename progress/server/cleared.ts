@@ -1,10 +1,9 @@
 // Which lines leave the progress file when finished and removed tickets are
 // cleared from a run several agents share, and how a cleared ticket's lines go
 // back in. progress-file.ts does the reading and writing.
-import { isSettled, latestRun, reduceProgress, type ParsedLine, type Ticket } from "../shared/dashboard.ts";
+import { isSettled, latestRun, reduceProgress, type ParsedLine } from "../shared/dashboard.ts";
 import { EVENT_VERSION, type ProgressEvent } from "../shared/events.ts";
 import { unsent } from "../shared/questions.ts";
-import { recordedIn } from "./agents.ts";
 
 export const CLEARED_NAME = /^cleared-.+\.jsonl$/;
 
@@ -118,33 +117,15 @@ function hasNewDeliverable(own: ParsedLine[], deliverables: Set<string>): boolea
   return own.slice(updated + 1).some(({ event }) => event.type === "deliverable.add" && deliverables.has(event.id));
 }
 
-// The tickets opened by an agent whose own task, one another agent opened for
-// it, is not finished. They are parts of that task, which the panel counts.
-// The user's own sessions, which no agent started, have no such task.
-function partsOfOpenTasks(run: ParsedLine[], tickets: Ticket[]): Set<string> {
-  const openedBy = new Map(run.flatMap(({ event }) => (event.type === "ticket.add" ? [[event.id, event.by] as const] : [])));
-  const agents = recordedIn(run.map(({ event }) => event));
-  const onTask = new Set(
-    tickets.flatMap((ticket) =>
-      !isSettled(ticket) && ticket.ownerId !== openedBy.get(ticket.id) && agents.get(ticket.ownerId ?? "")?.parent ? [ticket.ownerId] : [],
-    ),
-  );
-  return new Set(
-    tickets.flatMap(({ id }) => {
-      const by = openedBy.get(id);
-      return by && onTask.has(by) ? [id] : [];
-    }),
-  );
-}
-
 // The lines of the run's finished tickets and of its removed items. None when
 // one agent added every ticket: that list is the record of its own work. An
-// unfinished task keeps the finished parts of it. An open question, an answer
-// still to be sent or a flagged blocker keeps its ticket, and a restore or a
-// new deliverable keeps it until it is updated again.
+// unfinished task keeps the finished parts of it, which `partOfOpenTask` tells
+// by the agent that opened a ticket. An open question, an answer still to be
+// sent or a flagged blocker keeps its ticket, and a restore or a new
+// deliverable keeps it until it is updated again.
 function linesToClear(
   run: ParsedLine[],
-  { clearedBefore, newest, now }: { clearedBefore: boolean; newest: Map<number, ProgressEvent>; now: Date },
+  { clearedBefore, newest, now, partOfOpenTask }: { clearedBefore: boolean; newest: Map<number, ProgressEvent>; now: Date; partOfOpenTask: PartOfOpenTask },
 ): ParsedLine[] {
   const agents = new Set(run.flatMap(({ event }) => (event.type === "ticket.add" ? [event.by] : [])));
   if (agents.size < 2 && !clearedBefore) return [];
@@ -152,7 +133,7 @@ function linesToClear(
   // With nothing left to do, the list on the panel is the record of the run.
   if (dashboard.run?.finished || dashboard.tickets.every(isSettled)) return [];
   const held = new Set([
-    ...partsOfOpenTasks(run, dashboard.tickets),
+    ...run.flatMap(({ event }) => (event.type === "ticket.add" && partOfOpenTask(event.by) ? [event.id] : [])),
     ...dashboard.questions.open.map((question) => question.ticketId),
     ...dashboard.questions.answered.flatMap((question) => (unsent(question).length ? [question.ticketId] : [])),
     ...dashboard.stuck.flatMap((item) => (item.kind === "manual" ? [item.ticketId] : [])),
@@ -171,13 +152,15 @@ export interface Clearing {
   name: string;
 }
 
+export type PartOfOpenTask = (openedBy: string | undefined) => boolean;
+
 // Null when nothing in the latest run is ready to clear. `clearedFiles` are the names already there.
-export function clearText(text: string, events: ParsedLine[], clearedFiles: string[], now: Date): Clearing | null {
+export function clearText(text: string, events: ParsedLine[], clearedFiles: string[], now: Date, partOfOpenTask: PartOfOpenTask): Clearing | null {
   const lines = text.split("\n");
   const run = latestRun(events);
   const name = clearedFileName(run.map(({ event }) => event));
   const newest = new Map(newestIdLines(events, run, now).map((entry) => [entry.line, entry.event]));
-  const gone = new Set(linesToClear(run, { clearedBefore: clearedFiles.includes(name), newest, now }).map(({ line }) => line));
+  const gone = new Set(linesToClear(run, { clearedBefore: clearedFiles.includes(name), newest, now, partOfOpenTask }).map(({ line }) => line));
   if (!gone.size) return null;
   const held = heldIdLines(run);
   const saved = run.filter(({ line }) => gone.has(line) && !held.has(line));

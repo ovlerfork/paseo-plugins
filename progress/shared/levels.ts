@@ -97,6 +97,26 @@ export function ticketHoldings(events: ProgressEvent[], agents: Agents): Map<str
   );
 }
 
+// The agent a ticket is a task of: one it was given. The user's own sessions,
+// which no agent started, are given none: what they start are tasks of their own,
+// whoever named them on a ticket.
+function taskHolder({ owner, given }: Holding, agents: Agents): string | undefined {
+  return given && owner !== undefined && agents.get(owner)?.parentId ? owner : undefined;
+}
+
+// Whether an agent, or one above it, has a task that is not finished on any board.
+// What it opened is then a part of that task.
+export function onOpenTask(boards: Board[], agents: Agents): (agent: string | undefined) => boolean {
+  const working = new Set(
+    boards.flatMap(({ events, dashboard }) => {
+      const holdings = ticketHoldings(events, agents);
+      return dashboard.tickets.flatMap((ticket) => (isSettled(ticket) ? [] : [taskHolder(holdings.get(ticket.id)!, agents)]));
+    }),
+  );
+  working.delete(undefined);
+  return (agent) => [...upFrom(agent, agents)].some((id) => working.has(id));
+}
+
 interface Candidate extends Holding {
   key: string;
   root: string;
@@ -118,38 +138,21 @@ export function placeTickets(root: string, workspaceId: string, boards: Board[],
   const here = (id: string) => owners.has(id) || agents.get(id)?.workspaceId === workspaceId;
   const near = candidates.filter((entry) => entry.root === root || [...upFrom(entry.owner, agents)].some(here));
 
-  const given = new Map<string, Candidate[]>();
-  // The user's own sessions, which no agent started, are given none: what they
-  // start are tasks of their own, whoever named them on a ticket.
-  for (const entry of near) if (entry.given && entry.owner && agents.get(entry.owner)?.parentId) given.set(entry.owner, [...(given.get(entry.owner) ?? []), entry]);
-  // The ticket an agent was on at a time, or the nearest agent above it that had
-  // one. Only a ticket it was given counts: the user's session keeps a ticket
-  // for its own work beside the tasks it hands out, and those are no part of it.
-  const taskOf = (agent: string | null | undefined, at: string, except?: string): string | undefined => {
-    for (const id of upFrom(agent, agents)) {
-      const tasks = given.get(id)?.filter(({ key }) => key !== except) ?? [];
-      if (tasks.length) return workedOn(tasks, at).key;
-    }
-    return undefined;
-  };
-  const parents = new Map<string, string>();
-  for (const entry of near) {
-    const from = entry.given ? agents.get(entry.owner!)?.parentId : entry.owner;
-    const parent = taskOf(from, addedAt(entry.ticket), entry.key);
-    // Agents recorded above each other would make a loop of tickets.
-    let above = parent;
-    while (above && above !== entry.key) above = parents.get(above);
-    if (parent && !above) parents.set(entry.key, parent);
-  }
+  let { taskOf, parents } = arrange(near, agents);
+  // A removed worktree's ticket only adds to a task that a board still there has.
+  // Without one above it, it is left out altogether, so that nothing hangs under it.
+  const gone = new Set(boards.flatMap((board) => (board.removed ? [board.root] : [])));
+  const removed = new Set(near.flatMap(({ key, root: board }) => (gone.has(board) ? [key] : [])));
+  const underOne = (key: string): boolean => parents.has(key) && (!removed.has(parents.get(key)!) || underOne(parents.get(key)!));
+  const alone = new Set([...removed].filter((key) => !underOne(key)));
+  if (alone.size) ({ taskOf, parents } = arrange(near.filter(({ key }) => !alone.has(key)), agents));
 
   const start = boards.find((board) => board.root === root)?.dashboard.run?.startedAt;
   const topOf = (key: string): string => (parents.has(key) ? topOf(parents.get(key)!) : key);
   const current = new Set(
     near.flatMap(({ key, root: board, ticket }) => (board === root || !start || !isSettled(ticket) || ticket.statusSince >= start ? [topOf(key)] : [])),
   );
-  const gone = new Set(boards.flatMap((board) => (board.removed ? [board.root] : [])));
-  const alone = new Set(near.flatMap(({ key, root: board }) => (gone.has(board) ? [key] : [])));
-  const shown = near.filter(({ key }) => current.has(topOf(key)) && !alone.has(topOf(key)));
+  const shown = near.filter(({ key }) => !alone.has(key) && current.has(topOf(key)));
   const keys = new Set(shown.map(({ key }) => key));
 
   const untagged: Levels["untagged"] = {};
@@ -185,6 +188,35 @@ export function placeTickets(root: string, workspaceId: string, boards: Board[],
     }),
     untagged,
   };
+}
+
+// Which of these tickets is a part of which, and what finds an agent's ticket.
+function arrange(tickets: Candidate[], agents: Agents) {
+  const given = new Map<string, Candidate[]>();
+  for (const entry of tickets) {
+    const holder = taskHolder(entry, agents);
+    if (holder) given.set(holder, [...(given.get(holder) ?? []), entry]);
+  }
+  // The ticket an agent was on at a time, or the nearest agent above it that had
+  // one. Only a ticket it was given counts: the user's session keeps a ticket
+  // for its own work beside the tasks it hands out, and those are no part of it.
+  const taskOf = (agent: string | null | undefined, at: string, except?: string): string | undefined => {
+    for (const id of upFrom(agent, agents)) {
+      const tasks = given.get(id)?.filter(({ key }) => key !== except) ?? [];
+      if (tasks.length) return workedOn(tasks, at).key;
+    }
+    return undefined;
+  };
+  const parents = new Map<string, string>();
+  for (const entry of tickets) {
+    const from = entry.given ? agents.get(entry.owner!)?.parentId : entry.owner;
+    const parent = taskOf(from, addedAt(entry.ticket), entry.key);
+    // Agents recorded above each other would make a loop of tickets.
+    let above = parent;
+    while (above && above !== entry.key) above = parents.get(above);
+    if (parent && !above) parents.set(entry.key, parent);
+  }
+  return { taskOf, parents };
 }
 
 // Of an agent's tickets, the last one opened by then that wasn't finished yet.

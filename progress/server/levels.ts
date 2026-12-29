@@ -1,6 +1,6 @@
 // The tickets of other worktrees that belong on a board's panel, and the agents behind them.
 import { isSettled, type Dashboard } from "../shared/dashboard.ts";
-import { NO_LEVELS, placeTickets, type Board, type Levels } from "../shared/levels.ts";
+import { NO_LEVELS, onOpenTask, placeTickets, type Board, type Levels } from "../shared/levels.ts";
 import { type AgentRecord, readAgents, type Recorded } from "./agents.ts";
 import { readProgress, readRecorded, readRun } from "./progress-file.ts";
 import { type BoardFolder, boardsRemovedSince, listBoards } from "./store.ts";
@@ -26,6 +26,15 @@ export function readBoards(): Promise<AllBoards> {
 
 async function readAll(): Promise<AllBoards> {
   return withAgents(await listBoards());
+}
+
+// Which agents work on an unfinished task, over every worktree's board.
+export async function openTasks(): Promise<(agent: string | undefined) => boolean> {
+  const { boards, agents } = await readBoards();
+  return onOpenTask(
+    boards.filter(({ removed }) => !removed),
+    agents,
+  );
 }
 
 export async function withAgents(folders: BoardFolder[]): Promise<AllBoards> {

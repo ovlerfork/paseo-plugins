@@ -9,7 +9,7 @@ import { EMPTY_DASHBOARD, latestRun, parseProgress, reduceProgress, type Dashboa
 import { EVENT_VERSION, eventSchema, PANEL_OPENED_NAME, PROGRESS_FILE_NAME, type ProgressEvent } from "../shared/events.ts";
 import { isQuestionEvent, reduceQuestions, unsent, type Question } from "../shared/questions.ts";
 import { recordedIn, type Recorded } from "./agents.ts";
-import { CLEARED_NAME, clearedFileName, clearedTicketLines, clearText, heldIdLines, withLinesBack } from "./cleared.ts";
+import { CLEARED_NAME, clearedFileName, clearedTicketLines, clearText, heldIdLines, type PartOfOpenTask, withLinesBack } from "./cleared.ts";
 import { EARLIER_NAME, withoutEarlierRuns } from "./earlier.ts";
 import { withLock } from "./lock.ts";
 import { appendFileIn, makeFolder, writeFileIn } from "./system.ts";
@@ -171,10 +171,10 @@ export async function appendProgress<T>(
 // Clears finished tickets from a run several agents share. Their lines move to a
 // file beside the progress file, so an agent that still holds a cleared
 // ticket's id can update it.
-export async function clearFinished(directory: string, now: Date): Promise<void> {
+export async function clearFinished(directory: string, now: Date, partOfOpenTask: PartOfOpenTask): Promise<void> {
   await moveAside(directory, async (text) => {
     const files = (await readdir(directory)).filter((name) => CLEARED_NAME.test(name));
-    return clearText(text, parseProgress(text).events, files, now);
+    return clearText(text, parseProgress(text).events, files, now, partOfOpenTask);
   });
 }
 

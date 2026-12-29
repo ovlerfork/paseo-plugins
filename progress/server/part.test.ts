@@ -155,6 +155,35 @@ test("an unfinished task keeps the finished parts its agent opened; a user's ses
   assert.deepEqual(await left(), ["T03", "T06"]);
 });
 
+const listed = async (b: Awaited<ReturnType<typeof board>>) =>
+  [...(await b.run(undefined, ["show"])).matchAll(/^ {2}(T\d+) /gm)].map((match) => match[1]);
+
+test("a task keeps what was finished any number of agents below it", async (t) => {
+  record(...AGENTS, agent("helper", "one", "worker"));
+  const b = await board(t);
+  await b.run("one", ["ticket", "add", "Its own unit", "--estimate", "30", "--owner", "helper"]);
+  await b.run("helper", ["ticket", "update", "T06", "--status", "done"]);
+  await b.run("one", ["ticket", "update", "T02", "--status", "done"]);
+  assert.deepEqual(await listed(b), [...ALL, "T06"]);
+  await b.run("coord", ["ticket", "update", "T01", "--status", "done"]);
+  assert.deepEqual(await listed(b), ["T03", "T04", "T05"]);
+});
+
+test("a task keeps what was finished for it on the board of another folder", async (t) => {
+  record(...AGENTS);
+  const own = await board(t);
+  // Another folder's board, shared with agents that are no part of the coordinator's task.
+  const shared = await board(t);
+  await own.run("user", ["ticket", "update", "T01", "--status", "done"]);
+  await own.run("user", ["ticket", "add", "Coordinate again", "--estimate", "30", "--owner", "coord"]);
+  await shared.run("user", ["ticket", "update", "T01", "--status", "done"]);
+  await shared.run("one", ["ticket", "update", "T02", "--status", "done"]);
+  assert.ok((await listed(shared)).includes("T02"));
+  await own.run("coord", ["ticket", "update", "T06", "--status", "done"]);
+  await shared.run("two", ["ticket", "update", "T03", "--status", "working"]);
+  assert.ok(!(await listed(shared)).includes("T02"));
+});
+
 test("a panel gets the tickets below its own from other worktrees, and a new version when one of them changes", async (t) => {
   const here = await mkdtemp(join(tmpdir(), "progress-"));
   const there = await mkdtemp(join(tmpdir(), "progress-"));

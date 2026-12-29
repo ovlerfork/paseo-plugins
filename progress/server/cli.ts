@@ -22,6 +22,7 @@ import { outside, progressRoot } from "./paths.ts";
 import { installLauncher } from "./launcher.ts";
 import { clearRemovedWorktrees, findStore, historyFolder, saveRunCopy, rememberRoot } from "./store.ts";
 import { readQuestionMode } from "./question-mode.ts";
+import { openTasks } from "./levels.ts";
 import { dashboardText } from "../shared/show.ts";
 import { dashboardPart } from "../shared/part.ts";
 import { agentRecords, partOf, recordedIn, type Recorded } from "./agents.ts";
@@ -721,7 +722,7 @@ export async function runCli(argv: string[], options: CliOptions): Promise<numbe
     try {
       if (existsSync(root)) await rememberRoot(store.directory, root);
       await moveEarlierRuns(store.directory);
-      if ((await historyFolder(root)) === null) await clearFinished(store.directory, now());
+      if ((await historyFolder(root)) === null) await clearFinished(store.directory, now(), await openTasks());
       await clearRemovedWorktrees(now());
     } catch (error) {
       notCleared = `\nCould not clear finished work: ${(error as Error).message}`;

@@ -198,6 +198,18 @@ test("what the user's own session starts is no part of a ticket that names the s
   assert.deepEqual(outline(treeOf("/main", "main", list).tree.units), ["Follow-up", "Another task"]);
 });
 
+test("an unfinished task stays when the one it came from was finished in a removed worktree", () => {
+  // The coordinator reported and its worktree is gone. What it started is still there, blocked.
+  const list = boards(
+    on("/task", start("user", "Checkout"), add("user", "T01", "Checkout in one page", 240), update("coord", "T01", { owner: "coord", status: "done" })),
+    on("/main", start("coord", "Run"), add("coord", "T01", "Address form", 90), update("one", "T01", { owner: "one", status: "blocked" })),
+    on("/two", start("coord", "Pay button"), add("coord", "T01", "Pay button", 90), update("two", "T01", { owner: "two" })),
+  ).map((board) => ({ ...board, removed: board.root === "/task" }));
+  const { levels, tree } = treeOf("/main", "main", list);
+  assert.deepEqual(levels.tickets.map(({ board, owner, parent }) => [board, owner?.id, parent]), [["/main", "one", undefined], ["/two", "two", undefined]]);
+  assert.deepEqual(outline(tree.units), ["Address form", "Pay button"]);
+});
+
 test("a ticket is abandoned once its owner and every agent above are closed, and comes last", () => {
   const agents = new Map(AGENTS);
   agents.set("stranger", link(null, null, "main", { archived: true }));
