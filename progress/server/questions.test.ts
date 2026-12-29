@@ -38,12 +38,14 @@ function setup(t: TestContext, agents: Agents, worktrees: string[] = []) {
   });
   const save = () => {
     const database = new DatabaseSync(join(home, "paseo.db"));
-    database.exec("CREATE TABLE IF NOT EXISTS agents (id TEXT PRIMARY KEY, record_json TEXT)");
+    database.exec(
+      "CREATE TABLE IF NOT EXISTS agents (id TEXT PRIMARY KEY, title TEXT, workspace_id TEXT, cwd TEXT, archived_at TEXT, last_status TEXT, updated_at TEXT, record_json TEXT)",
+    );
     for (const [id, { title = id, parent, archived, cwd = shop }] of Object.entries(agents)) {
       const labels = parent ? { "paseo.parent-agent-id": parent } : {};
       database
-        .prepare("INSERT OR REPLACE INTO agents VALUES (?, ?)")
-        .run(id, JSON.stringify({ title, labels, cwd, archivedAt: archived ? "2026-12-29T00:00:00Z" : null }));
+        .prepare("INSERT OR REPLACE INTO agents (id, title, cwd, archived_at, updated_at, record_json) VALUES (?, ?, ?, ?, ?, ?)")
+        .run(id, title, cwd, archived ? "2026-12-29T00:00:00Z" : null, "2026-12-29T00:00:00Z", JSON.stringify({ labels }));
     }
     database.close();
   };

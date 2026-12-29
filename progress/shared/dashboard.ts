@@ -461,20 +461,6 @@ export function shortTitle(title: string): string {
   return index > 0 && index <= 24 ? title.slice(0, index) : title;
 }
 
-// The finished tickets (done or skipped) the panel folds into one row at the
-// top, in plan order, so the work still ahead sits near the top. A ticket
-// finished out of order folds too. A single one isn't worth a fold row. Once
-// every ticket is finished nothing is ahead, and the whole list is the record
-// of the run, so nothing folds.
-export function finishedToFold(tickets: Ticket[]): Ticket[] {
-  const finished = tickets.filter(isFinished);
-  return finished.length >= 2 && finished.length < tickets.length ? finished : [];
-}
-
-export function isFinished(ticket: Ticket): boolean {
-  return ticket.status === "done" || ticket.status === "skipped";
-}
-
 function plural(count: number, noun: string): string {
   return `${count} ${count === 1 ? noun : `${noun}s`}`;
 }

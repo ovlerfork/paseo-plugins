@@ -1,6 +1,7 @@
 import { defineRpc } from "@getpaseo/plugin";
 import { z } from "zod";
 import type { Dashboard } from "./dashboard.ts";
+import type { Levels } from "./levels.ts";
 import type { WhatsNew } from "./whats-new.ts";
 
 // `panelOpened`: the Progress panel has been opened for this worktree before.
@@ -9,10 +10,12 @@ import type { WhatsNew } from "./whats-new.ts";
 // `file`: where the progress file is, for people. `savedTo`: the repo folder
 // each run is saved to, or null when history stays on this computer.
 // `inRepo`: saving history needs a git repo to keep the choice in.
+// `levels`: which ticket is a part of which, with those of other worktrees.
 // `version` changes whenever anything else in the result does.
 export type DashboardResult = {
   configured: boolean;
   dashboard: Dashboard;
+  levels: Levels;
   panelOpened: boolean;
   file: string;
   savedTo: string | null;

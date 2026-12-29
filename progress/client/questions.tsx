@@ -26,11 +26,14 @@ export function QuestionsSection({
   colors,
   questions,
   answered,
+  from,
   now,
   context,
 }: {
   colors: Colors;
   questions: Question[];
+  // The task they are about, when it runs in another worktree.
+  from?: string;
   // So a question answered while its dialog is open shows the answer instead of vanishing.
   answered: Question[];
   now: number;
@@ -63,6 +66,11 @@ export function QuestionsSection({
           >
             <Text style={{ color: colors.accentForeground, fontSize: 11, lineHeight: 16 }}>{m.waitingCount(questions.length)}</Text>
           </View>
+        ) : null}
+        {from ? (
+          <Text numberOfLines={1} style={{ flexShrink: 1, color: colors.foregroundMuted, fontSize: 12, lineHeight: 18 }}>
+            {from}
+          </Text>
         ) : null}
       </View>
       {[...questions, ...undelivered].map((question, index) => (

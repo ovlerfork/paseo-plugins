@@ -14,7 +14,7 @@ import { runCli } from "./cli.ts";
 import { handleGetAttention, handleGetDashboard, handleListFolders, handleMarkPanelOpened, handleSetHistoryFolder } from "./dashboard.ts";
 import { clearFinished, markPanelOpened, readProgress } from "./progress-file.ts";
 import { formatMinutes, formatTimeOfDay, formatWorkDone } from "../shared/format.ts";
-import { finishedToFold, headlineText, livenessOf, statusLineState, type Ticket } from "../shared/dashboard.ts";
+import { headlineText, livenessOf, statusLineState, type Ticket } from "../shared/dashboard.ts";
 import { defaultLauncherPath, installLauncher, launcherStatus, paseoCommands } from "./launcher.ts";
 import { defaultSkillPaths, installSkill, relinkSkill, skillDocument, skillSource, skillStatus } from "./skill.ts";
 import {
@@ -345,22 +345,6 @@ test("tickets added and updated by the agent show up with ids, statuses, and the
 function ticketsWith(...statuses: Ticket["status"][]) {
   return statuses.map((status, index) => ({ id: `T0${index + 1}`, title: "", estimateMin: 10, status, statusSince: "", history: [] }));
 }
-
-function folded(...statuses: Ticket["status"][]) {
-  return finishedToFold(ticketsWith(...statuses)).map((ticket) => ticket.id);
-}
-
-test("the panel folds every finished ticket, and only two or more", () => {
-  assert.deepEqual(
-    folded("done", "skipped", "done", "working", "done", "not_started"),
-    ["T01", "T02", "T03", "T05"],
-    "the done ticket after the working one folds too",
-  );
-  assert.deepEqual(folded("not_started", "done", "done"), ["T02", "T03"]);
-  assert.deepEqual(folded("done", "working", "not_started"), [], "one finished ticket isn't worth a fold row");
-  assert.deepEqual(folded("done", "skipped", "done"), [], "once everything is finished, the whole list shows");
-  assert.deepEqual(folded(), []);
-});
 
 test("working items move only while an agent is running, hold still when it stops, and warn once the run goes stale", () => {
   assert.equal(livenessOf({ stale: true }, true), "running", "a running agent beats a stale dashboard");

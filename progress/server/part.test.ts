@@ -6,6 +6,7 @@ import { join } from "node:path";
 import { test, type TestContext } from "node:test";
 import { partOf } from "./agents.ts";
 import { runCli } from "./cli.ts";
+import { handleGetDashboard } from "./dashboard.ts";
 
 // Working files live under the home folder, so each test run gets its own.
 const HOME = await realpath(await mkdtemp(join(tmpdir(), "progress-home-")));
@@ -23,9 +24,11 @@ const agent = (id: string, parent?: string, role?: string) => ({
 });
 function record(...agents: ReturnType<typeof agent>[]) {
   const database = new DatabaseSync(join(HOME, "paseo.db"));
-  database.exec("CREATE TABLE IF NOT EXISTS agents (id TEXT PRIMARY KEY, record_json TEXT NOT NULL)");
-  const insert = database.prepare("INSERT OR REPLACE INTO agents (id, record_json) VALUES (?, ?)");
-  for (const { id, labels } of agents) insert.run(id, JSON.stringify({ id, labels }));
+  database.exec(
+    "CREATE TABLE IF NOT EXISTS agents (id TEXT PRIMARY KEY, title TEXT, workspace_id TEXT, cwd TEXT, archived_at TEXT, last_status TEXT, updated_at TEXT, record_json TEXT NOT NULL)",
+  );
+  const insert = database.prepare("INSERT OR REPLACE INTO agents (id, updated_at, record_json) VALUES (?, ?, ?)");
+  for (const { id, labels } of agents) insert.run(id, new Date().toISOString(), JSON.stringify({ id, labels }));
   database.close();
 }
 
@@ -129,4 +132,36 @@ test("the rest of the board stays out of a part, and what the part wrote stays i
   const nobody = await b.run("fresh", ["show"]);
   assert.match(nobody, /Shared run/);
   assert.match(nobody, /^5 other tickets are left out/m);
+});
+
+async function runIn(cwd: string, agentId: string, ...argv: string[]) {
+  assert.equal(await runCli(argv, { cwd, agentId, out: () => {} }), 0, argv.join(" "));
+}
+
+test("a panel gets the tickets below its own from other worktrees, and a new version when one of them changes", async (t) => {
+  const here = await mkdtemp(join(tmpdir(), "progress-"));
+  const there = await mkdtemp(join(tmpdir(), "progress-"));
+  t.after(() => Promise.all([here, there].map((directory) => rm(directory, { recursive: true, force: true }))));
+  await runIn(here, "user", "start", "Task");
+  await runIn(here, "user", "ticket", "add", "The task", "--estimate", "60");
+  await runIn(here, "coord", "ticket", "update", "T01", "--status", "working");
+  await runIn(there, "coord", "start", "Part");
+  await runIn(there, "coord", "ticket", "add", "A part", "--estimate", "30");
+  await runIn(there, "one", "ticket", "update", "T01", "--status", "working");
+
+  const poll = (since?: string) => handleGetDashboard({ workspaceId: "ws", workspaceDirectory: here, since }, {} as Parameters<typeof handleGetDashboard>[1]);
+  const first = await poll();
+  assert.ok("levels" in first);
+  assert.deepEqual(
+    first.levels.tickets.map((ticket) => [ticket.board, ticket.id, ticket.parent]),
+    [
+      [here, "T01", undefined],
+      [await realpath(there), "T01", `T01@${here}`],
+    ],
+  );
+  assert.ok("unchanged" in (await poll(first.version)));
+  await runIn(there, "one", "ticket", "update", "T01", "--stage", "Build");
+  const second = await poll(first.version);
+  assert.ok("levels" in second);
+  assert.equal(second.levels.boards[0].dashboard.tickets[0].stage, "Build");
 });

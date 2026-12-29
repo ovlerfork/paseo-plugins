@@ -1,13 +1,15 @@
-import { type PluginWorkspacePanelProps, useAgent } from "@getpaseo/plugin/client";
+import { type PluginWorkspacePanelProps, useAgent, useWorkspace } from "@getpaseo/plugin/client";
 import { Icon } from "@getpaseo/plugin/client/ui";
-import React, { useState } from "react";
+import React, { useRef, useState } from "react";
 import { Text, View } from "react-native";
 import type { Dashboard, Liveness, Ticket } from "../shared/dashboard";
 import { answerLabel } from "../shared/questions";
 import { formatClientMinutes, formatClientTimeOfDay, formatClientWorkDone, timelineLabel } from "./i18n";
+import { lineCount, type Unit } from "../shared/units";
 import { type Link, ticketStory, type TimelineStep } from "../shared/ticket-story";
 import { type Attachment, AttachmentList, deliverableAttachment, ticketSourceAttachment } from "./attachments";
 import { StackedDialog } from "./dialog-stack";
+import { LogList } from "./log";
 import { IconSwap } from "./motion";
 import { QuestionState } from "./questions";
 import { PressableRow } from "./row";
@@ -23,36 +25,43 @@ type AttachmentContext = { workspaceId: string; workspaceDirectory: string; navi
 
 // A ticket's story, opened from its row: where its time went, and what came out
 // of it. Its questions and previews open in the same dialog (see StackedDialog).
+// Everything in it is read from the board the ticket is on.
 export function TicketDialogs({
   colors,
-  dashboard,
-  openId,
-  setOpenId,
+  openKey,
+  unit,
+  onClose,
   now,
   liveness,
   compact,
   context,
 }: {
   colors: Colors;
-  dashboard: Dashboard;
-  openId: string | null;
-  setOpenId(id: string | null): void;
+  openKey: string | null;
+  // The ticket of `openKey`, undefined once it is gone.
+  unit: Unit | undefined;
+  onClose(): void;
   now: number;
   liveness: Liveness;
   compact: boolean;
   context: AttachmentContext;
 }) {
+  // The dialog keeps drawing its content while it fades out.
+  const last = useRef<Unit | undefined>(undefined);
+  if (openKey) last.current = unit;
+  const shown = last.current;
   return (
     <StackedDialog
       colors={colors}
-      root={openId ? { kind: "ticket", id: openId } : null}
-      onClose={() => setOpenId(null)}
-      questions={[...dashboard.questions.open, ...dashboard.questions.answered]}
-      dashboard={dashboard}
+      root={openKey ? { kind: "ticket", id: unit?.ticket.id ?? "" } : null}
+      onClose={onClose}
+      questions={shown ? [...shown.dashboard.questions.open, ...shown.dashboard.questions.answered] : []}
+      dashboard={shown?.dashboard}
+      unit={shown}
       now={now}
       liveness={liveness}
       compact={compact}
-      context={context}
+      context={{ ...context, workspaceDirectory: shown?.board ?? context.workspaceDirectory }}
     />
   );
 }
@@ -61,6 +70,7 @@ export function TicketStoryView({
   colors,
   dashboard,
   ticket,
+  unit,
   now,
   liveness,
   compact,
@@ -68,10 +78,12 @@ export function TicketStoryView({
   onOpenAttachment,
   onOpenQuestion,
   onOpenAgent,
+  onOpenWorkspace,
 }: {
   colors: Colors;
   dashboard: Dashboard;
   ticket: Ticket;
+  unit?: Unit;
   now: number;
   liveness: Liveness;
   // Paseo's phone-sized layout.
@@ -81,6 +93,7 @@ export function TicketStoryView({
   onOpenQuestion(id: string): void;
   // Undefined where Paseo can't navigate to an agent.
   onOpenAgent?(agentId: string): void;
+  onOpenWorkspace?(workspaceId: string): void;
 }) {
   const { messages: m, locale } = useProgressLanguage();
   const story = ticketStory(
@@ -93,7 +106,7 @@ export function TicketStoryView({
     now,
   );
   const over = story.workedMin - ticket.estimateMin >= 1;
-  const byTime = [...story.questions, ...story.activity].some((item) => item.link === "by-time");
+  const byTime = [...story.questions, ...(unit?.parts.length ? [] : story.activity)].some((item) => item.link === "by-time");
   const source = ticketSourceAttachment(ticket);
   // The ticker is run-wide: it's about this ticket when this ticket's agent set
   // it, or, without agents to go by, when this is the only ticket working.
@@ -133,31 +146,41 @@ export function TicketStoryView({
         ]
       : []),
     { id: "timeline", label: m.timeline, icon: "History", count: story.timeline.length, content: <View>{timeline}</View> },
-    ...(story.activity.length
+    ...(unit?.parts.length
       ? [
           {
             id: "activity" as const,
             label: m.activity,
             icon: "Activity",
-            count: story.activity.length,
-            content: (
-              <View>
-                {story.activity.map((entry) => (
-                  <View key={entry.id} style={{ flexDirection: "row", gap: 12, paddingVertical: 4 }}>
-                    <Text style={{ flex: 1, color: colors.foreground, fontSize: 13, lineHeight: 19 }}>
-                      {entry.text}
-                      <LinkNote colors={colors} link={entry.link} />
-                    </Text>
-                    <Text style={{ color: colors.foregroundMuted, fontSize: 12, lineHeight: 19, fontVariant: ["tabular-nums"] }}>
-                      {formatClientTimeOfDay(locale, entry.at, now)}
-                    </Text>
-                  </View>
-                ))}
-              </View>
-            ),
+            count: lineCount([unit]),
+            content: <LogList colors={colors} place={`dialog ${unit.key}`} lines={unit.log} units={unit.parts} now={now} />,
           },
         ]
-      : []),
+      : story.activity.length
+        ? [
+            {
+              id: "activity" as const,
+              label: m.activity,
+              icon: "Activity",
+              count: story.activity.length,
+              content: (
+                <View>
+                  {story.activity.map((entry) => (
+                    <View key={entry.id} style={{ flexDirection: "row", gap: 12, paddingVertical: 4 }}>
+                      <Text style={{ flex: 1, color: colors.foreground, fontSize: 13, lineHeight: 19 }}>
+                        {entry.text}
+                        <LinkNote colors={colors} link={entry.link} />
+                      </Text>
+                      <Text style={{ color: colors.foregroundMuted, fontSize: 12, lineHeight: 19, fontVariant: ["tabular-nums"] }}>
+                        {formatClientTimeOfDay(locale, entry.at, now)}
+                      </Text>
+                    </View>
+                  ))}
+                </View>
+              ),
+            },
+          ]
+        : []),
     ...(story.questions.length
       ? [
           {
@@ -228,7 +251,7 @@ export function TicketStoryView({
         ]
       : []),
   ];
-  const tabKey = `${context.workspaceId}:${ticket.id}`;
+  const tabKey = `${context.workspaceDirectory}:${ticket.id}`;
   const [chosen, setChosen] = useState<StoryTab | undefined>(() => storyTabs.get(tabKey));
   const current = tabs.find((entry) => entry.id === chosen) ?? tabs[0];
   const choose = (id: StoryTab) => {
@@ -258,7 +281,10 @@ export function TicketStoryView({
           </Text>
         ) : null}
         {ticket.note ? <Text style={{ color: colors.foreground, fontSize: 13, lineHeight: 19 }}>{ticket.note}</Text> : null}
-        {ticket.agentId ? <AgentRow colors={colors} agentId={ticket.agentId} onOpen={onOpenAgent} /> : null}
+        {(unit?.owner?.id ?? ticket.agentId) ? <AgentRow colors={colors} agentId={unit?.owner?.id ?? ticket.agentId!} onOpen={onOpenAgent} /> : null}
+        {unit?.owner?.workspaceId && unit.owner.workspaceId !== context.workspaceId ? (
+          <WorkspaceRow colors={colors} workspaceId={unit.owner.workspaceId} onOpen={onOpenWorkspace} />
+        ) : null}
       </View>
 
       <View style={{ gap: 12 }}>
@@ -287,8 +313,7 @@ function agentTitle(raw: string | null, fallback: string): string {
   return title.length === PASEO_TITLE_CUT ? `${title.trimEnd()}…` : title;
 }
 
-// The agent on a ticket, by its chat title. Pressing it
-// opens that chat. Shown only while Paseo knows the agent; an archived one
+// Whose ticket it is, by its chat title. Pressing it opens that chat. Shown only while Paseo knows the agent; an archived one
 // leaves nothing to open. Its state shows only when it needs the user.
 function AgentRow({ colors, agentId, onOpen }: { colors: Colors; agentId: string; onOpen?(agentId: string): void }) {
   const { messages: m } = useProgressLanguage();
@@ -300,21 +325,68 @@ function AgentRow({ colors, agentId, onOpen }: { colors: Colors; agentId: string
   if (!agent) return null;
   const title = agentTitle(agent.title, m.untitledAgent);
   const alert = agent.needsPermission ? { text: m.permissionNeeded, danger: false } : agent.hasError ? { text: m.agentError, danger: true } : null;
-  const open = onOpen ? () => onOpen(agentId) : undefined;
-  // A quiet line in the summary: who's on it, and the way to their chat.
+  return (
+    <PlaceRow
+      colors={colors}
+      icon="Bot"
+      name={title}
+      alert={alert}
+      action={m.openChat}
+      accessibilityLabel={m.openAgentChat(title)}
+      onPress={onOpen && (() => onOpen(agentId))}
+    />
+  );
+}
+
+// The workspace a ticket is worked on in, when that is another one.
+function WorkspaceRow({ colors, workspaceId, onOpen }: { colors: Colors; workspaceId: string; onOpen?(workspaceId: string): void }) {
+  const { messages: m } = useProgressLanguage();
+  const name = useWorkspace(workspaceId, (workspace) => workspace.title || workspace.name);
+  if (!name) return null;
+  return (
+    <PlaceRow
+      colors={colors}
+      icon="FolderGit2"
+      name={name}
+      alert={null}
+      action={m.openWorkspace}
+      accessibilityLabel={m.openWorkspaceOf(name)}
+      onPress={onOpen && (() => onOpen(workspaceId))}
+    />
+  );
+}
+
+// A quiet line in the summary: who's on it or where, and the way there.
+function PlaceRow({
+  colors,
+  icon,
+  name,
+  alert,
+  action,
+  accessibilityLabel,
+  onPress,
+}: {
+  colors: Colors;
+  icon: string;
+  name: string;
+  alert: { text: string; danger: boolean } | null;
+  action: string;
+  accessibilityLabel: string;
+  onPress?(): void;
+}) {
   return (
     <PressableRow
       colors={colors}
       onSurface1
-      disabled={!open}
+      disabled={!onPress}
       accessibilityRole="button"
-      accessibilityLabel={m.openAgentChat(title)}
-      onPress={open}
+      accessibilityLabel={accessibilityLabel}
+      onPress={onPress}
       style={{ flexDirection: "row", alignItems: "center", gap: 6, paddingVertical: 3, paddingHorizontal: 6, marginHorizontal: -6, borderRadius: 4 }}
     >
-      <Icon name="Bot" size={12} color={colors.foregroundMuted} />
+      <Icon name={icon} size={12} color={colors.foregroundMuted} />
       <Text numberOfLines={1} style={{ flexShrink: 1, color: colors.foregroundMuted, fontSize: 12, lineHeight: 17 }}>
-        {title}
+        {name}
       </Text>
       {alert ? (
         <Text numberOfLines={1} style={{ flexShrink: 0, color: alert.danger ? colors.statusDanger : colors.statusWarning, fontSize: 12, lineHeight: 17 }}>
@@ -322,9 +394,9 @@ function AgentRow({ colors, agentId, onOpen }: { colors: Colors; agentId: string
         </Text>
       ) : null}
       <View style={{ flex: 1 }} />
-      {open ? (
+      {onPress ? (
         <Text numberOfLines={1} style={{ flexShrink: 0, color: colors.foregroundMuted, fontSize: 12, lineHeight: 17, fontWeight: "500" }}>
-          {m.openChat}
+          {action}
         </Text>
       ) : null}
     </PressableRow>

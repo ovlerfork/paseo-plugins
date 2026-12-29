@@ -10,6 +10,7 @@ import { previewKind } from "../shared/attachments";
 import { QuestionView } from "./questions";
 import { TicketStoryView } from "./ticket-dialog";
 import { ProgressLanguageProvider } from "./language";
+import type { Unit } from "../shared/units";
 
 type Colors = PluginWorkspacePanelProps["theme"]["colors"];
 type AttachmentContext = { workspaceId: string; workspaceDirectory: string; navigation?: PluginWorkspacePanelProps["navigation"] };
@@ -30,6 +31,7 @@ export function StackedDialog({
   onClose,
   questions = [],
   dashboard,
+  unit,
   now,
   liveness = "running",
   compact = false,
@@ -41,6 +43,8 @@ export function StackedDialog({
   questions?: Question[];
   // Needed only when it opens on a ticket.
   dashboard?: Dashboard;
+  // The ticket it opened on, with its parts.
+  unit?: Unit;
   now: number;
   liveness?: Liveness;
   // Paseo's phone-sized layout; the ticket's tabs scroll sideways there.
@@ -74,6 +78,12 @@ export function StackedDialog({
     ? (agentId: string) => {
         onClose();
         context.navigation!.openAgent({ agentId });
+      }
+    : undefined;
+  const openWorkspace = context.navigation
+    ? (workspaceId: string) => {
+        onClose();
+        context.navigation!.openWorkspace({ workspaceId });
       }
     : undefined;
   const top = steps.at(-1);
@@ -153,11 +163,13 @@ export function StackedDialog({
                     colors={colors}
                     dashboard={dashboard}
                     ticket={ticket}
+                    unit={unit}
                     now={now}
                     liveness={liveness}
                     compact={compact}
                     context={context}
                     onOpenAgent={openAgent}
+                    onOpenWorkspace={openWorkspace}
                     onOpenAttachment={openAttachment}
                     onOpenQuestion={(id) => push({ kind: "question", id })}
                   />

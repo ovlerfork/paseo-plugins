@@ -83,12 +83,18 @@ function readIfThere(file: string): string {
 // Every worktree with progress on this computer. Those that were removed since are left out.
 export async function listBoards(home = homedir()): Promise<Array<{ root: string; directory: string }>> {
   const boards = await Promise.all(
-    (await foldersIn(stateRoot(home))).map(async (name) => {
-      const directory = join(stateRoot(home), name);
-      return { root: await readFile(join(directory, ROOT_NAME), "utf8").catch(() => ""), directory };
-    }),
+    (await foldersIn(stateRoot(home))).map((name) => join(stateRoot(home), name)).map(async (directory) => ({ root: await rootOf(directory), directory })),
   );
   return boards.filter(({ root }) => root && existsSync(root));
+}
+
+// Kept once read: a folder's name has the hash of its worktree's path, so it never belongs to another.
+const rootsRead = new Map<string, string>();
+
+async function rootOf(directory: string): Promise<string> {
+  const root = rootsRead.get(directory) ?? (await readFile(join(directory, ROOT_NAME), "utf8").catch(() => ""));
+  if (root) rootsRead.set(directory, root);
+  return root;
 }
 
 const REMOVED_FOLDER = "removed-worktrees";

@@ -158,7 +158,23 @@ export interface ProgressMessages {
   blockedSince: (note: string | undefined, narrow: boolean) => string;
   doneCount: (count: number) => string;
   skippedCount: (count: number) => string;
-  toggleFinished: (shown: boolean, label: string) => string;
+  toggleFold: (shown: boolean, label: string) => string;
+  // Unfinished tickets whose agents are closed.
+  leftOpen: (count: number) => string;
+  // About the tickets below one.
+  partsDone: (done: number, total: number) => string;
+  nowBelow: (title: string, more: number) => string;
+  toggleParts: (open: boolean, title: string) => string;
+  // Lines of the activity log.
+  toggleLog: (open: boolean, title: string) => string;
+  logAsked: (id: string, title: string) => string;
+  logAnswered: (id: string, title: string, choice: string) => string;
+  logDeliverable: (title: string) => string;
+  logStuck: (reason: string) => string;
+  // The panel's title in a workspace whose tasks all run in other worktrees.
+  tasksFromHere: string;
+  openWorkspace: string;
+  openWorkspaceOf: (name: string) => string;
   details: (id: string) => string;
   stageStarted: (stage: string) => string;
   waitsFor: (title: string) => string;

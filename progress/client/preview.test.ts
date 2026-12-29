@@ -214,7 +214,7 @@ test("a Markdown file drawn taller than the dialog latches long; one that fits d
   wrapper!.props.onLayout({ nativeEvent: { layout: { height: room - 50 } } });
   assert.deepEqual(latches(), [], "Paseo's first empty layout and a height that fits leave it alone");
   wrapper!.props.onLayout({ nativeEvent: { layout: { height: room * 2 } } });
-  assert.deepEqual(latches(), [[["progress", "preview-long", "w", "D1", "docs/report.md"], true]]);
+  assert.deepEqual(latches(), [[["progress", "preview-long", "/w", "D1", "docs/report.md"], true]]);
 });
 
 test("a latched Markdown file stays long and isn't measured again", () => {

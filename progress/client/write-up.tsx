@@ -36,7 +36,7 @@ export function WriteUp({
   const readable = Boolean(source.path && previewKind(source.path) === "text");
   // The same query as the preview dialog, so opening the file after reading here is instant.
   const preview = useQuery({
-    queryKey: ["progress", "preview", workspaceId, source.ref, source.path],
+    queryKey: ["progress", "preview", workspaceDirectory, source.ref, source.path],
     queryFn: () => fetchPreview({ workspaceId, workspaceDirectory, ref: source.ref }),
     staleTime: 30_000,
     enabled: readable,

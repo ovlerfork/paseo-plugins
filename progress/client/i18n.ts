@@ -1,6 +1,8 @@
-import type { Dashboard, HeadlinePart } from "../shared/dashboard";
+import type { HeadlinePart } from "../shared/dashboard";
+import { answerLabel } from "../shared/questions";
 import type { LanguagePreference } from "../shared/settings";
 import type { TimelineLabel } from "../shared/ticket-story";
+import type { LogLine, Tree } from "../shared/units";
 import type { ProgressMessages } from "./messages";
 import { messages as en } from "./locales/en";
 import { messages as zhCN } from "./locales/zh-CN";
@@ -65,14 +67,38 @@ export function formatClientAgo(locale: ProgressLocale, iso: string, nowMs: numb
   return minutes < 1 ? m.justNow : m.ago(formatClientMinutes(locale, minutes));
 }
 
-export function clientHeadline(locale: ProgressLocale, dashboard: Dashboard): HeadlinePart[] {
+export function clientHeadline(locale: ProgressLocale, tree: Pick<Tree, "done" | "total" | "questions" | "stuck">, itemLabel = "Ticket"): HeadlinePart[] {
   const m = messagesFor(locale);
-  const counted = dashboard.tickets.filter((ticket) => ticket.status !== "skipped");
-  const done = counted.filter((ticket) => ticket.status === "done").length;
-  const parts: HeadlinePart[] = [{ text: m.headlineDone(done, counted.length, dashboard.run?.itemLabel ?? "Ticket"), tone: "normal" }];
-  if (dashboard.questions.open.length) parts.push({ text: m.questionsWaiting(dashboard.questions.open.length), tone: "normal" });
-  if (dashboard.stuck.length) parts.push({ text: m.stuckCount(dashboard.stuck.length), tone: "danger" });
+  const parts: HeadlinePart[] = [{ text: m.headlineDone(tree.done, tree.total, itemLabel), tone: "normal" }];
+  if (tree.questions) parts.push({ text: m.questionsWaiting(tree.questions), tone: "normal" });
+  const stuck = tree.stuck.live.length + tree.stuck.abandoned.length;
+  if (stuck) parts.push({ text: m.stuckCount(stuck), tone: "danger" });
   return parts;
+}
+
+export function logLineText(m: ProgressMessages, line: LogLine): string {
+  switch (line.kind) {
+    case "opened":
+    case "change": {
+      const { status, stage, note } = line.change;
+      const what = [line.kind === "opened" ? m.added : status && m.status[status], stage && m.stageLabel(stage)].filter(Boolean).join(m.listSeparator);
+      return [what, note].filter(Boolean).join(m.colon);
+    }
+    case "asked":
+      return m.logAsked(line.question.id, line.question.title);
+    case "answered": {
+      const { answer, id, title } = line.question;
+      return m.logAnswered(id, title, [answer!.choice, answerLabel(line.question)].filter(Boolean).join(" "));
+    }
+    case "deliverable":
+      return m.logDeliverable(line.text);
+    case "stuck":
+      return m.logStuck(line.text);
+    case "finished":
+      return `${m.finished}${m.colon}${line.text}`;
+    case "activity":
+      return line.text;
+  }
 }
 
 export function timelineLabel(m: ProgressMessages, label: TimelineLabel): string {

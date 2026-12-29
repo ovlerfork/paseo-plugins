@@ -93,14 +93,14 @@ test("clock formatting uses explicit locales and local calendar-day boundaries",
   }
 });
 
-function ticket(status: Ticket["status"]): Ticket {
+function ticket(status: Ticket["status"], id = "T01"): Ticket {
   return {
-    id: "T01",
+    id,
     title: "Authored title",
     estimateMin: 10,
     status,
     statusSince: "2026-10-21T00:00:00Z",
-    history: [],
+    history: [{ at: "2026-10-21T00:00:00Z", status }],
   };
 }
 
@@ -108,10 +108,12 @@ test("headlines derive from structured counts while preserving server copy and c
   const h = clientHarness(directory);
   const { clientHeadline } = h.load("client/i18n.ts");
   const { EMPTY_DASHBOARD } = h.load("shared/dashboard.ts");
+  const { buildTree } = h.load("shared/units.ts");
+  const { NO_LEVELS } = h.load("shared/levels.ts");
   const dashboard: Dashboard = {
     ...EMPTY_DASHBOARD,
     run: { title: "Authored run", startedAt: "2026-10-21T00:00:00Z", itemLabel: "API Task" },
-    tickets: [ticket("done"), ticket("working"), ticket("skipped")],
+    tickets: [ticket("done"), ticket("working", "T02"), ticket("skipped", "T03")],
     headline: [{ text: "Server copy", tone: "normal" }],
     questions: {
       open: [{ id: "Q1", title: "Choice", question: "Question?", options: [], recommended: "A", state: "waiting", files: [], askedAt: "2026-10-21T00:00:00Z" }],
@@ -119,12 +121,13 @@ test("headlines derive from structured counts while preserving server copy and c
     },
     stuck: [{ kind: "manual", key: "manual:S1", id: "S1", title: "Authored blocker", reason: "Authored reason", since: "2026-10-21T00:00:00Z" }],
   };
-  assert.deepEqual(plain(clientHeadline("en", dashboard)), [
+  const tree = buildTree("/repo", dashboard, NO_LEVELS);
+  assert.deepEqual(plain(clientHeadline("en", tree, "API Task")), [
     { text: "1 of 2 api tasks done", tone: "normal" },
     { text: "1 question waiting for you", tone: "normal" },
     { text: "1 stuck", tone: "danger" },
   ]);
-  assert.deepEqual(plain(clientHeadline("zh-CN", dashboard)), [
+  assert.deepEqual(plain(clientHeadline("zh-CN", tree, "API Task")), [
     { text: "API Task 已完成 1/2", tone: "normal" },
     { text: "1 个问题等待你的回答", tone: "normal" },
     { text: "1 项卡住", tone: "danger" },

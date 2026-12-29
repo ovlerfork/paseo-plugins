@@ -13,8 +13,9 @@ The dashboard shows:
 - percent of estimated work done, time done of time estimated (like "1h 30m of 2h"; once everything is done, how long it really took), and a bar with one segment per ticket
 - **Stuck:** blocked tickets, working tickets with no update for longer than their estimate, and blockers the agent flags
 - **Tickets:** estimate, status, and the working ticket's stage. A ticket that waits for another (`--waits-for T03`) shows "Waits for Ticket 03" under its title until that one is done; waiting is the order of work, so it never counts as stuck, even if the agent also marked it blocked. Press a ticket for its story in a dialog. A summary on top shows its status and stage, time worked against the estimate as a bar that turns red past it, the agent's latest status line while it's working, and the agent on it. Tabs below hold the rest, each only when it has something: the ticket's write-up when it has a `--source` file (the start of it, with the rest a press away), a timeline of its stages and statuses with how long each took, and the activity, questions and deliverables that belong to it. The agent on a ticket shows by its chat title; pressing it opens that chat. Items tagged with `--ticket` belong exactly; older, untagged ones are matched by when they happened and marked "by time"
+- **Tasks and their parts:** when agents start other agents, a ticket shows the tickets below it, to any depth. A line under it says how many of them are done, what is being worked on now, and whether a question waits or something is stuck below. Press the line to open them in place. See [Tasks in other worktrees](#tasks-in-other-worktrees)
 - **Questions:** each with a permanent reference (Q1, Q2, ...), lettered options, and the option the agent recommends. You pick what the agent does while you decide in Paseo's Settings (Settings, Plugins, Progress, Settings). **Stop**: it stops all work until you answer. **Work around**, the default: it holds what your answer affects and keeps working on the rest. **Keep building**: it builds its recommendation and changes course if you pick another, except for big questions, which wait. A question is big when building ahead would send something off your computer, when the answer sets something people or programs outside the repo rely on, or when most of the remaining work would be built on it. Each open question shows what the agent is doing: "Agent stopped until you answer", "Waiting for you" (with the reason when it's big), or "Building with B: <its label>". Press a question to open it in a dialog. The recommendation is picked already: press **Send** to agree, or press another option, change its text in the box if you like, and send that. **Your own answer** takes an answer that is none of the options. The line beside **Send** names the agent that gets it. See [Answers](#answers). Files and links the agent attached (`--file`) open like deliverables: images, videos, PDFs and text files preview in Paseo (with **Back** to the question), a folder lists its files there, links open in Paseo's browser, audio files open in their default app, and any other file copies its path. From the pill's popover, the preview opens over the popover, which stays open so you can go back to it. Answers stay listed under the same reference.
-- **Activity**, **Answered** questions and **Deliverables** (press one to open it), sharing one card with a tab for each; the panel remembers the tab you picked. Each shows the newest 10, with **Show 10 older** below
+- **Activity**, **Answered** questions and **Deliverables** (press one to open it), sharing one card with a tab for each; the panel remembers the tab you picked. Each shows the newest 10, with **Show 10 older** below. Activity lists every ticket with the last thing that happened on it: a status, stage or note, a question or its answer, a deliverable, or what an agent added with `activity add`. Press a ticket to open its history, where each part is again one line
 
 <img src="images/2-ticket.png" alt="A ticket's story: its status, time against the estimate, the agent on it, and its timeline" width="400"> <img src="images/3-question.png" alt="A question waiting for an answer, with its options, the answer to send and the agent that gets it" width="400">
 
@@ -59,6 +60,17 @@ The command, and **Install skill** in the panel, look for Paseo's own command in
 4. The app's default install: `/Applications/Paseo.app/Contents/Resources/bin/paseo` on macOS, `%LOCALAPPDATA%\Programs\Paseo\resources\bin\paseo.cmd` on Windows.
 
 Setting `PASEO_PROGRESS_PLUGIN_DIR` to a plugin folder makes the command run that copy without asking Paseo. Use it only for testing, because an installed plugin's folder changes with every update.
+
+## Tasks in other worktrees
+
+An agent often works in a worktree of its own, with its own dashboard. The panel of the workspace it was started from shows those tickets too, under the ticket they are a part of. That works even when nothing was recorded in that workspace itself. Pressing such a ticket opens the same dialog, with its own deliverables and questions, and **Open workspace** goes to where the work is done. Questions from those worktrees are at the top of the panel, and you answer them there.
+
+Nobody has to record any of this. A ticket belongs to the agent named with `--owner`. Without that, it belongs to the first agent below the one that added it to update it, or else to the one that added it. Paseo knows which agent started which, so a ticket goes under the one given to the nearest agent above its owner. A ticket an agent opens for itself goes under the one it was given.
+
+- A task's estimate holds its parts. The total counts what the parts leave of it once, and the parts beside it.
+- Tickets with a question or something stuck, on them or below, come first. Then come those being worked on, then what is next.
+- Unfinished tickets fold into one line at the end when their agent and every agent above it are closed.
+- A task elsewhere that ended before this dashboard's run began isn't shown.
 
 ## Answers
 
@@ -183,7 +195,7 @@ The progress file, `progress.jsonl`, holds one JSON event per line, each with a 
 - Agents get the Progress tools only on Paseo 0.14 and later, with Paseo tools turned on for the host. The setting also lets agents start, message and stop other agents, so Progress leaves it to you.
 - On Paseo 0.11 and later, an agent waiting on background subagents counts as idle. If those subagents record nothing, the dashboard shows "possibly stale" after 15 minutes while they're still working.
 - The command runs on the machine that hosts the Paseo daemon, and it needs Node.js 22.18 or later there.
-- Each worktree keeps its own dashboard. There's no view across worktrees.
+- Each worktree keeps its own dashboard. A panel adds the tickets of other worktrees only when agents started from it work on them, and only on the same Paseo host. The pill above the message box counts its own worktree.
 - When Paseo removes a worktree it made under `~/.paseo/worktrees`, the next command in any worktree moves its progress folder to `~/.local/state/paseo-progress/removed-worktrees/`, with the date added to its name. Progress never deletes it; to use it again, move it back under its old name. The folder of any other checkout you delete stays where it is.
 - Paseo can't open a panel without switching you to its workspace. So a new run shows a "Progress" pill, and you open the panel yourself.
 - Pills check busy worktrees every 5 seconds and quiet ones every 30. In a quiet worktree, a new question can take up to half a minute to show.
@@ -191,6 +203,13 @@ The progress file, `progress.jsonl`, holds one JSON event per line, each with a 
 - Stale warnings and overdue times use the daemon host's clock.
 
 ## Changelog
+
+### 1.16.0
+
+- [New] **One dashboard for a task and everything below it.** When agents start other agents, each ticket shows the tickets below it, how many are done and what is being worked on. The panel of your workspace includes the ones that run in other worktrees.
+- [New] **Activity shows what every agent did.** It used to list only what agents wrote with `activity add`. Now it also has each stage, note, question, answer and deliverable. Every task is one line that opens in place.
+- [Improved] **What needs you comes first.** Tickets with a question or something stuck are at the top. Those that closed agents left unfinished fold into one line.
+- [Improved] **A task and its parts aren't counted twice.** The estimate of a task holds those of its parts.
 
 ### 1.15.0
 

@@ -4,6 +4,7 @@ import { join } from "node:path";
 import { hasTicketsAndAllSettled, type Dashboard } from "../shared/dashboard.ts";
 import { PROGRESS_FILE_NAME } from "../shared/events.ts";
 import type { AttentionResult, DashboardResult, RunState } from "../shared/rpc.ts";
+import { readLevels } from "./levels.ts";
 import { markPanelOpened, readProgress } from "./progress-file.ts";
 import { findRoot } from "./paths.ts";
 import { findStore, historyFolder, inGitRepo, listFolders, setHistoryFolder } from "./store.ts";
@@ -27,7 +28,8 @@ export async function handleGetDashboard(
   const file = join(store.shown, PROGRESS_FILE_NAME);
   const savedTo = await historyFolder(root);
   const inRepo = await inGitRepo(root);
-  const key = JSON.stringify([result.panelOpened, file, savedTo, inRepo]);
+  const levels = await readLevels(root, input.workspaceId, { directory: store.directory, dashboard: result.dashboard });
+  const key = JSON.stringify([result.panelOpened, file, savedTo, inRepo, levels]);
   let cached = versions.get(result.dashboard);
   if (!cached || cached.key !== key) {
     cached = {
@@ -39,7 +41,7 @@ export async function handleGetDashboard(
     versions.set(result.dashboard, cached);
   }
   const { version } = cached;
-  return input.since === version ? { unchanged: true, version } : { ...result, file, savedTo, inRepo, root, version };
+  return input.since === version ? { unchanged: true, version } : { ...result, levels, file, savedTo, inRepo, root, version };
 }
 
 // Just what a message-box pill needs, so polling every workspace stays small.

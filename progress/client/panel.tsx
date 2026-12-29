@@ -5,37 +5,25 @@ import { LauncherBanner, SkillBanner, useToolsState } from "./launcher";
 import { WhatsNewBanner } from "./whats-new";
 import { HistoryRow } from "./history";
 import { AnsweredQuestionsList, QuestionsSection } from "./questions";
-import { StillDot, WorkingIcon } from "./spinner";
+import { WorkingIcon } from "./spinner";
 import { IconSwap, PressScale, Presence, StaggerRoot, nativeDriver } from "./motion";
 import { SectionTitle } from "./section-title";
 import { raised } from "./surfaces";
 import { unbroken, When } from "./when";
-import React, { useEffect, useRef, useState } from "react";
+import React, { useEffect, useMemo, useRef, useState } from "react";
 import { ActivityIndicator, Animated, Platform, ScrollView, Text, View } from "react-native";
-import {
-  finishedToFold,
-  isFinished,
-  shortTitle,
-  livenessOf,
-  statusLineState,
-  type Activity,
-  type Dashboard,
-  type FileIssue,
-  type Liveness,
-  type ProgressSegment,
-  type StuckItem,
-  type Ticket,
-} from "../shared/dashboard";
-import type { TicketStatus } from "../shared/events";
+import { livenessOf, statusLineState, type Dashboard, type FileIssue, type Liveness, type ProgressSegment, type StuckItem } from "../shared/dashboard";
+import type { Levels } from "../shared/levels";
 import { unsent } from "../shared/questions";
+import { buildTree, findUnit, lineCount } from "../shared/units";
 import { minutesSince } from "../shared/format";
 import { clientHeadline, formatClientMinutes, formatClientWorkDone } from "./i18n";
 import { markPanelOpened } from "../shared/rpc";
 import { useDashboard } from "./dashboard-query";
 import { TicketDialogs } from "./ticket-dialog";
-import { PressableRow } from "./row";
+import { LogList } from "./log";
 import { TabStrip } from "./tabs";
-import { ShowMoreRow, usePaged } from "./show-more";
+import { Fold, UnitList, unitLiveness } from "./units";
 import { notePanelOpened } from "./panel-opened";
 import { NARROW_MAX, NarrowProvider, useNarrow } from "./narrow";
 import { errorText } from "./errors";
@@ -63,6 +51,8 @@ function WorkspaceProgress({ theme, workspaceId, host, layout, navigation, openS
   const result = query.data ?? null;
   useMarkPanelOpened(workspaceId, directory, Boolean(result?.configured && !result.panelOpened));
   const [narrow, setNarrow] = useState(false);
+  // Tasks started from this workspace show even when nothing was recorded in it.
+  const shown = Boolean(result && (result.configured || result.levels.tickets.length));
 
   return (
     <NarrowProvider value={narrow}>
@@ -81,16 +71,17 @@ function WorkspaceProgress({ theme, workspaceId, host, layout, navigation, openS
         <LauncherBanner colors={colors} host={host} />
         <SkillBanner colors={colors} host={host} />
         {/* Fades in like the dashboard's sections instead of popping in after the spinner. */}
-        <Presence show={Boolean(result && !result.configured)}>
-          {result && !result.configured ? <EmptyState colors={colors} hostId={host.id} file={result.file} openSettings={openSettings} /> : null}
+        <Presence show={Boolean(result && !shown)}>
+          {result && !shown ? <EmptyState colors={colors} hostId={host.id} file={result.file} openSettings={openSettings} /> : null}
         </Presence>
         {/* Keyed by run: a new run starts with fresh tabs, pages and dialogs. */}
-        {result?.configured ? (
+        {result && shown ? (
           <DashboardView
             key={result.dashboard.run?.startedAt ?? "none"}
             colors={colors}
             openSettings={openSettings}
             dashboard={result.dashboard}
+            levels={result.levels}
             agentRunning={agentRunning}
             compact={layout.compact}
             workspaceId={workspaceId}
@@ -212,6 +203,7 @@ const WIDE_MIN = 760;
 function DashboardView({
   colors,
   dashboard,
+  levels,
   agentRunning,
   compact,
   workspaceId,
@@ -223,6 +215,7 @@ function DashboardView({
   openSettings(): void;
   colors: Colors;
   dashboard: Dashboard;
+  levels: Levels;
   agentRunning: boolean;
   compact: boolean;
   workspaceId: string;
@@ -231,23 +224,30 @@ function DashboardView({
   navigation: PluginWorkspacePanelProps["navigation"];
 }) {
   const { messages: m, locale } = useProgressLanguage();
-  const headline = clientHeadline(locale, dashboard);
+  const tree = useMemo(() => buildTree(workspaceDirectory, dashboard, levels), [workspaceDirectory, dashboard, levels]);
+  const headline = clientHeadline(locale, tree, dashboard.run?.itemLabel);
   const now = useNow(15_000);
-  const needsAnswering = dashboard.questions.open.length > 0 || dashboard.questions.answered.some((question) => unsent(question).length);
-  const hasHistory = dashboard.activity.length + dashboard.questions.answered.length + dashboard.deliverables.length > 0;
-  const liveness = livenessOf(dashboard, agentRunning);
+  const lines = tree.log.length + lineCount(tree.units);
+  const boards = [{ root: workspaceDirectory, dashboard }, ...levels.boards];
+  const answered = boards.filter((board) => board.dashboard.questions.answered.length);
+  const delivered = boards.filter((board) => board.dashboard.deliverables.length);
+  const hasHistory = lines + answered.length + delivered.length > 0;
+  const liveness = livenessOf(dashboard, agentRunning || tree.units.some((unit) => unit.running));
   const statusLine = statusLineState(dashboard, liveness);
   // Two columns when opened as a wide tab; one in the narrow Explorer pane.
   const [wide, setWide] = useState(false);
   const attachmentContext = { workspaceId, workspaceDirectory, navigation };
   const [openTicket, setOpenTicket] = useState<string | null>(null);
+  const openUnit = openTicket ? findUnit(tree.units, openTicket) : undefined;
+  // Questions of other worktrees are asked and answered on their own board.
+  const asking = boards.filter(({ dashboard: { questions } }) => questions.open.length || questions.answered.some((question) => unsent(question).length));
   return (
     <StaggerRoot>
       <Presence show order={0}>
         <View style={{ paddingHorizontal: 12, paddingTop: 12, paddingBottom: 10, gap: 4, borderBottomWidth: 1, borderBottomColor: colors.border }}>
           <View style={{ flexDirection: "row", alignItems: "flex-start", gap: 8 }}>
             <Text accessibilityRole="header" style={{ flex: 1, color: colors.foreground, fontSize: 15, lineHeight: 21, fontWeight: "600" }}>
-              {dashboard.run?.title ?? "Progress"}
+              {dashboard.run?.title ?? (levels.boards.length ? m.tasksFromHere : "Progress")}
             </Text>
             <SettingsButton colors={colors} onPress={openSettings} />
           </View>
@@ -290,11 +290,11 @@ function DashboardView({
             </StatusLine>
           ) : null}
           {/* A finished run takes no more updates, so its finish time already says this. */}
-          {dashboard.updatedAt && !dashboard.run?.finished ? (
+          {tree.updatedAt && !dashboard.run?.finished ? (
             <StatusLine icon={<Icon name="Clock" size={12} color={colors.foregroundMuted} />}>
               <Text style={{ color: colors.foregroundMuted, fontSize: 12, lineHeight: 18 }}>
                 {m.lastUpdated}
-                <When colors={colors} iso={dashboard.updatedAt} now={now} />
+                <When colors={colors} iso={tree.updatedAt} now={now} />
               </Text>
             </StatusLine>
           ) : null}
@@ -328,31 +328,34 @@ function DashboardView({
       <Presence show={Boolean(dashboard.issues.length)} order={1}>
         {dashboard.issues.length ? <IssuesNotice colors={colors} issues={dashboard.issues} file={file} /> : null}
       </Presence>
-      <Presence show={Boolean(dashboard.progress.totalMin > 0)} order={2}>
-        {dashboard.progress.totalMin > 0 ? <ProgressBar colors={colors} progress={dashboard.progress} liveness={liveness} /> : null}
+      <Presence show={Boolean(tree.progress.totalMin > 0)} order={2}>
+        {tree.progress.totalMin > 0 ? <ProgressBar colors={colors} progress={tree.progress} liveness={liveness} /> : null}
       </Presence>
       <View
         onLayout={(event) => setWide(event.nativeEvent.layout.width >= WIDE_MIN)}
         style={{ flexDirection: wide ? "row" : "column", alignItems: "flex-start" }}
       >
         <View style={{ flex: wide ? 3 : undefined, alignSelf: "stretch", minWidth: 0 }}>
-          <Presence show={needsAnswering} order={3}>
-            {needsAnswering ? (
+          {asking.map((board) => (
+            <Presence key={board.root} show order={3}>
               <QuestionsSection
                 colors={colors}
-                questions={dashboard.questions.open}
-                answered={dashboard.questions.answered}
+                questions={board.dashboard.questions.open}
+                answered={board.dashboard.questions.answered}
+                from={board.root === workspaceDirectory ? undefined : board.dashboard.run?.title}
                 now={now}
-                context={attachmentContext}
+                context={{ ...attachmentContext, workspaceDirectory: board.root }}
               />
+            </Presence>
+          ))}
+          <Presence show={tree.stuck.live.length + tree.stuck.abandoned.length > 0} order={3}>
+            {tree.stuck.live.length + tree.stuck.abandoned.length ? (
+              <StuckSection colors={colors} workspaceId={workspaceId} items={tree.stuck.live} abandoned={tree.stuck.abandoned} now={now} />
             ) : null}
-          </Presence>
-          <Presence show={Boolean(dashboard.stuck.length)} order={3}>
-            {dashboard.stuck.length ? <StuckSection colors={colors} items={dashboard.stuck} now={now} /> : null}
           </Presence>
           <Presence show order={4}>
             <Card colors={colors} icon="ListChecks" title={m.itemHeading(dashboard.run?.itemLabel ?? "Ticket")}>
-              {dashboard.tickets.length === 0 ? (
+              {tree.units.length === 0 ? (
                 <Text
                   style={{
                     color: colors.foregroundMuted,
@@ -367,15 +370,15 @@ function DashboardView({
                   {m.noItems(dashboard.run?.itemLabel ?? "Ticket")}
                 </Text>
               ) : (
-                <TicketList colors={colors} dashboard={dashboard} liveness={liveness} now={now} workspaceId={workspaceId} onOpen={setOpenTicket} />
+                <UnitList colors={colors} units={tree.units} workspaceId={workspaceId} workspaceRunning={agentRunning} now={now} onOpen={setOpenTicket} />
               )}
               <TicketDialogs
                 colors={colors}
-                dashboard={dashboard}
-                openId={openTicket}
-                setOpenId={setOpenTicket}
+                openKey={openTicket}
+                unit={openUnit}
+                onClose={() => setOpenTicket(null)}
                 now={now}
-                liveness={liveness}
+                liveness={openUnit ? unitLiveness(openUnit, agentRunning) : liveness}
                 compact={compact}
                 context={attachmentContext}
               />
@@ -393,33 +396,48 @@ function DashboardView({
                     id: "activity",
                     label: m.activity,
                     icon: "Activity",
-                    count: dashboard.activity.length,
+                    count: lines,
                     empty: m.noActivity,
-                    content: <ActivityList colors={colors} activity={dashboard.activity} now={now} />,
+                    content: <LogList colors={colors} place={workspaceId} lines={tree.log} units={tree.units} now={now} />,
                   },
                   {
                     id: "answered",
                     label: m.answered,
                     icon: "CircleCheck",
-                    count: dashboard.questions.answered.length,
+                    count: answered.reduce((sum, board) => sum + board.dashboard.questions.answered.length, 0),
                     empty: m.noAnswers,
-                    content: <AnsweredQuestionsList colors={colors} questions={dashboard.questions.answered} now={now} context={attachmentContext} />,
+                    content: (
+                      <PerBoard colors={colors} own={workspaceDirectory} boards={answered}>
+                        {(board) => (
+                          <AnsweredQuestionsList
+                            colors={colors}
+                            questions={board.dashboard.questions.answered}
+                            now={now}
+                            context={{ ...attachmentContext, workspaceDirectory: board.root }}
+                          />
+                        )}
+                      </PerBoard>
+                    ),
                   },
                   {
                     id: "deliverables",
                     label: m.deliverables,
                     icon: "Package",
-                    count: dashboard.deliverables.length,
+                    count: delivered.reduce((sum, board) => sum + board.dashboard.deliverables.length, 0),
                     empty: m.noDeliverables,
                     content: (
-                      <DeliverablesList
-                        colors={colors}
-                        deliverables={dashboard.deliverables}
-                        now={now}
-                        workspaceId={workspaceId}
-                        workspaceDirectory={workspaceDirectory}
-                        navigation={navigation}
-                      />
+                      <PerBoard colors={colors} own={workspaceDirectory} boards={delivered}>
+                        {(board) => (
+                          <DeliverablesList
+                            colors={colors}
+                            deliverables={board.dashboard.deliverables}
+                            now={now}
+                            workspaceId={workspaceId}
+                            workspaceDirectory={board.root}
+                            navigation={navigation}
+                          />
+                        )}
+                      </PerBoard>
                     ),
                   },
                 ]}
@@ -429,6 +447,35 @@ function DashboardView({
         </View>
       </View>
     </StaggerRoot>
+  );
+}
+
+// One list for each board, because files are opened and answers sent through the
+// board they are on. Those of other worktrees are headed by their task.
+function PerBoard({
+  colors,
+  own,
+  boards,
+  children,
+}: {
+  colors: Colors;
+  own: string;
+  boards: Levels["boards"];
+  children(board: Levels["boards"][number]): React.ReactNode;
+}) {
+  return (
+    <>
+      {boards.map((board, index) => (
+        <View key={board.root} style={{ borderTopWidth: index ? 1 : 0, borderTopColor: colors.border }}>
+          {board.root === own ? null : (
+            <Text style={{ color: colors.foregroundMuted, fontSize: 12, lineHeight: 17, fontWeight: "600", paddingHorizontal: 10, paddingTop: 8 }}>
+              {board.dashboard.run?.title}
+            </Text>
+          )}
+          {children(board)}
+        </View>
+      ))}
+    </>
   );
 }
 
@@ -469,27 +516,6 @@ function HistoryCard({ colors, workspaceId, tabs }: { colors: Colors; workspaceI
       ) : (
         current.content
       )}
-    </View>
-  );
-}
-
-// Newest first, 10 at a time (see usePaged).
-function ActivityList({ colors, activity, now }: { colors: Colors; activity: Activity[]; now: number }) {
-  const paged = usePaged(activity);
-  return (
-    <View>
-      {paged.shown.map((entry, index) => (
-        <View key={entry.id} style={{ paddingHorizontal: 10, paddingVertical: 8, gap: 1, borderTopWidth: index ? 1 : 0, borderTopColor: colors.border }}>
-          {/* Muted: a log to glance at, not something to act on. */}
-          <Text selectable style={{ color: colors.foregroundMuted, fontSize: 13, lineHeight: 18 }}>
-            {entry.text}
-          </Text>
-          <Text style={{ color: colors.foregroundMuted, fontSize: 11, lineHeight: 16, opacity: 0.8 }}>
-            <When colors={colors} iso={entry.at} now={now} />
-          </Text>
-        </View>
-      ))}
-      <ShowMoreRow colors={colors} total={activity.length} paged={paged} />
     </View>
   );
 }
@@ -583,263 +609,63 @@ function Shimmer() {
 
 const STUCK_ICON: Record<StuckItem["kind"], string> = { blocked: "Ban", overdue: "Hourglass", manual: "Flag" };
 
-function StuckSection({ colors, items, now }: { colors: Colors; items: StuckItem[]; now: number }) {
-  const { messages: m, locale } = useProgressLanguage();
-  const narrow = useNarrow();
+// What closed agents left stuck folds into one line: nobody will clear it, and
+// it would push what can be helped off the screen.
+function StuckSection({
+  colors,
+  workspaceId,
+  items,
+  abandoned,
+  now,
+}: {
+  colors: Colors;
+  workspaceId: string;
+  items: StuckItem[];
+  abandoned: StuckItem[];
+  now: number;
+}) {
+  const { messages: m } = useProgressLanguage();
+  const row = (item: StuckItem) => <StuckRow key={item.key} colors={colors} item={item} now={now} />;
   return (
     <View style={{ margin: 12, marginBottom: 0, borderWidth: 1, borderColor: colors.statusDanger, borderRadius: 6, overflow: "hidden" }}>
-      <SectionTitle
-        colors={colors}
-        icon="OctagonAlert"
-        title={m.stuck}
-        color={colors.statusDanger}
-        style={{ borderBottomWidth: 1, borderBottomColor: colors.border }}
-      />
-      {items.map((item, index) => (
-        <View
-          key={item.key}
-          style={{ flexDirection: "row", gap: 8, paddingHorizontal: 10, paddingVertical: 8, borderTopWidth: index ? 1 : 0, borderTopColor: colors.border }}
+      <SectionTitle colors={colors} icon="OctagonAlert" title={m.stuck} color={colors.statusDanger} />
+      {items.map(row)}
+      {abandoned.length > 1 ? (
+        <Fold
+          colors={colors}
+          id={`${workspaceId} stuck`}
+          icon="Archive"
+          iconColor={colors.foregroundMuted}
+          label={m.leftOpen(abandoned.length)}
+          estimateMin={0}
         >
-          {/* Optical: centers the 14px icon on the 18px title line. */}
-          <View style={{ paddingTop: 2 }}>
-            <Icon name={STUCK_ICON[item.kind]} size={14} color={colors.statusDanger} />
-          </View>
-          <View style={{ flex: 1, minWidth: 0, gap: 2 }}>
-            <Text style={{ color: colors.foreground, fontSize: 13, lineHeight: 18 }}>{item.title}</Text>
-            <Text style={{ color: colors.foregroundMuted, fontSize: 12, lineHeight: 17 }}>
-              {item.kind === "overdue" ? m.overdueUpdate(unbroken(formatClientMinutes(locale, item.estimateMin))) : null}
-              {item.kind === "blocked" ? m.blockedSince(item.note, narrow) : null}
-              {item.kind === "manual" ? `${item.ticketId ? `${item.reason}${m.sentenceBreak}` : ""}${m.flagged}` : null}
-              <When colors={colors} iso={item.since} now={now} />
-            </Text>
-          </View>
-        </View>
-      ))}
+          {abandoned.map(row)}
+        </Fold>
+      ) : (
+        abandoned.map(row)
+      )}
     </View>
   );
 }
 
-// Whether the finished tickets at the top are shown, per workspace, kept for
-// the app session like the history tab.
-const finishedShown = new Map<string, boolean>();
-
-// Finished tickets fold into one row at the top, so the work still ahead is
-// near the top without scrolling (see finishedToFold).
-function TicketList({
-  colors,
-  dashboard,
-  liveness,
-  now,
-  workspaceId,
-  onOpen,
-}: {
-  colors: Colors;
-  dashboard: Dashboard;
-  liveness: Liveness;
-  now: number;
-  workspaceId: string;
-  onOpen(id: string): void;
-}) {
-  const [shown, setShown] = useState(() => finishedShown.get(workspaceId) ?? false);
-  const toggle = () => {
-    finishedShown.set(workspaceId, !shown);
-    setShown(!shown);
-  };
-  const finished = finishedToFold(dashboard.tickets);
-  const row = (ticket: Ticket) => (
-    <TicketRow
-      key={ticket.id}
-      colors={colors}
-      ticket={ticket}
-      liveness={liveness}
-      now={now}
-      onOpen={() => onOpen(ticket.id)}
-      deliverables={dashboard.deliverables.filter((deliverable) => deliverable.ticketId === ticket.id).length}
-    />
-  );
-  if (!finished.length) return <>{dashboard.tickets.map(row)}</>;
-  return (
-    <>
-      <FinishedRow colors={colors} tickets={finished} shown={shown} onPress={toggle} />
-      {shown ? finished.map(row) : null}
-      {dashboard.tickets.filter((ticket) => !isFinished(ticket)).map(row)}
-    </>
-  );
-}
-
-// Sits on the ticket rows' columns: status icon, label, estimate, then the
-// chevron, which points the way the list will move, like "Show 10 older".
-function FinishedRow({ colors, tickets, shown, onPress }: { colors: Colors; tickets: Ticket[]; shown: boolean; onPress(): void }) {
+function StuckRow({ colors, item, now }: { colors: Colors; item: StuckItem; now: number }) {
   const { messages: m, locale } = useProgressLanguage();
-  const done = tickets.filter((ticket) => ticket.status === "done").length;
-  const skipped = tickets.length - done;
-  const label = [done ? m.doneCount(done) : "", skipped ? m.skippedCount(skipped) : ""].filter(Boolean).join(m.listSeparator);
-  const estimateMin = tickets.reduce((sum, ticket) => sum + (ticket.status === "done" ? ticket.estimateMin : 0), 0);
-  const chevron = shown ? "ChevronUp" : "ChevronDown";
   const narrow = useNarrow();
   return (
-    <PressableRow
-      colors={colors}
-      accessibilityRole="button"
-      aria-expanded={shown}
-      accessibilityLabel={m.toggleFinished(shown, label)}
-      onPress={onPress}
-      style={{
-        flexDirection: "row",
-        alignItems: "flex-start",
-        gap: 10,
-        paddingHorizontal: 10,
-        paddingVertical: 8,
-        borderTopWidth: 1,
-        borderTopColor: colors.border,
-      }}
-    >
-      <View style={{ width: 16, paddingTop: 2, alignItems: "center" }}>
-        <Icon name={done ? "Check" : "CircleSlash"} size={14} color={done ? colors.statusSuccess : colors.foregroundMuted} />
-      </View>
-      <Text style={{ flex: 1, minWidth: 0, color: colors.foregroundMuted, fontSize: 12, lineHeight: 18, fontWeight: "600", fontVariant: ["tabular-nums"] }}>
-        {label}
-      </Text>
-      {/* Narrow ticket rows drop their chevron, so this total would sit off their estimate column. */}
-      {narrow ? null : (
-        <>
-          <View style={{ width: 12 }} />
-          <Text
-            style={{
-              minWidth: 44,
-              flexShrink: 0,
-              textAlign: "right",
-              color: colors.foregroundMuted,
-              fontSize: 12,
-              lineHeight: 18,
-              fontVariant: ["tabular-nums"],
-            }}
-          >
-            {estimateMin ? formatClientMinutes(locale, estimateMin) : ""}
-          </Text>
-        </>
-      )}
+    <View style={{ flexDirection: "row", gap: 8, paddingHorizontal: 10, paddingVertical: 8, borderTopWidth: 1, borderTopColor: colors.border }}>
+      {/* Optical: centers the 14px icon on the 18px title line. */}
       <View style={{ paddingTop: 2 }}>
-        <IconSwap swapKey={chevron} size={14}>
-          <Icon name={chevron} size={14} color={colors.foregroundMuted} />
-        </IconSwap>
-      </View>
-    </PressableRow>
-  );
-}
-
-// Press for the ticket's story. Hover and press only tint the row: it's a list, pressed often.
-function TicketRow({
-  colors,
-  ticket,
-  liveness,
-  now,
-  onOpen,
-  deliverables,
-}: {
-  colors: Colors;
-  ticket: Ticket;
-  liveness: Liveness;
-  now: number;
-  onOpen(): void;
-  deliverables: number;
-}) {
-  const { messages: m, locale } = useProgressLanguage();
-  const muted = ticket.status === "skipped";
-  const working = ticket.status === "working";
-  // Narrow: tighter gaps and no chevron (the whole row still presses), so the title keeps its width.
-  const narrow = useNarrow();
-  return (
-    <PressableRow
-      colors={colors}
-      onSurface1={working}
-      transparentAtRest={!working}
-      accessibilityRole="button"
-      accessibilityLabel={m.details(ticket.id)}
-      onPress={onOpen}
-      style={{
-        flexDirection: "row",
-        alignItems: "flex-start",
-        gap: narrow ? 6 : 10,
-        paddingHorizontal: 10,
-        paddingVertical: 8,
-        borderTopWidth: 1,
-        borderTopColor: colors.border,
-      }}
-    >
-      {/* The icon is the only status mark on the row; the ticket dialog spells it out in a badge. */}
-      <View
-        accessible
-        accessibilityLabel={ticket.waitingFor ? m.waiting : m.status[ticket.status]}
-        style={{ width: 16, paddingTop: 2, alignItems: "center", marginRight: narrow ? 2 : 0 }}
-      >
-        <IconSwap
-          swapKey={ticket.waitingFor || ticket.status === "not_started" ? "waiting" : ticket.status === "working" ? `working-${liveness}` : ticket.status}
-          size={14}
-        >
-          <StatusIcon colors={colors} status={ticket.status} liveness={liveness} waiting={Boolean(ticket.waitingFor)} />
-        </IconSwap>
+        <Icon name={STUCK_ICON[item.kind]} size={14} color={colors.statusDanger} />
       </View>
       <View style={{ flex: 1, minWidth: 0, gap: 2 }}>
-        <Text
-          style={{
-            color: muted ? colors.foregroundMuted : colors.foreground,
-            fontSize: 13,
-            lineHeight: 18,
-            textDecorationLine: muted ? "line-through" : "none",
-          }}
-        >
-          {ticket.title}
+        <Text style={{ color: colors.foreground, fontSize: 13, lineHeight: 18 }}>{item.title}</Text>
+        <Text style={{ color: colors.foregroundMuted, fontSize: 12, lineHeight: 17 }}>
+          {item.kind === "overdue" ? m.overdueUpdate(unbroken(formatClientMinutes(locale, item.estimateMin))) : null}
+          {item.kind === "blocked" ? m.blockedSince(item.note, narrow) : null}
+          {item.kind === "manual" ? `${item.ticketId ? `${item.reason}${m.sentenceBreak}` : ""}${m.flagged}` : null}
+          <When colors={colors} iso={item.since} now={now} />
         </Text>
-        {ticket.status === "working" && ticket.stage && ticket.stageSince ? (
-          <Text style={{ color: colors.foregroundMuted, fontSize: 12, lineHeight: 17 }}>
-            {m.stageStarted(ticket.stage)}
-            <When colors={colors} iso={ticket.stageSince} now={now} />
-          </Text>
-        ) : null}
-        {ticket.status === "working" && ticket.workingSince ? (
-          <Text style={{ color: colors.foregroundMuted, fontSize: 12, lineHeight: 17 }}>
-            {narrow ? m.startedWorking : m.workingSince}
-            <When colors={colors} iso={ticket.workingSince} now={now} />
-          </Text>
-        ) : null}
-        {ticket.waitingFor ? (
-          <Text style={{ color: colors.foregroundMuted, fontSize: 12, lineHeight: 17 }}>{m.waitsFor(shortTitle(ticket.waitingFor.title))}</Text>
-        ) : null}
-        {ticket.note ? <Text style={{ color: colors.foregroundMuted, fontSize: 12, lineHeight: 17 }}>{ticket.note}</Text> : null}
       </View>
-      {/* Fixed slots so the Package icon and estimates line up down the list, whether or not a row has deliverables; they're listed in its dialog. The estimate slot fits "45m" up to "9h 45m"; longer ones grow rather than clip. */}
-      <View accessibilityLabel={deliverables ? m.hasDeliverables(deliverables) : undefined} style={{ width: 12, height: 18, justifyContent: "center" }}>
-        {deliverables ? <Icon name="Package" size={12} color={colors.foregroundMuted} /> : null}
-      </View>
-      <Text
-        style={{ minWidth: 44, flexShrink: 0, textAlign: "right", color: colors.foregroundMuted, fontSize: 12, lineHeight: 18, fontVariant: ["tabular-nums"] }}
-      >
-        {formatClientMinutes(locale, ticket.estimateMin)}
-      </Text>
-      {narrow ? null : (
-        <View style={{ paddingTop: 2 }}>
-          <Icon name="ChevronRight" size={14} color={colors.foregroundMuted} />
-        </View>
-      )}
-    </PressableRow>
+    </View>
   );
-}
-
-function StatusIcon({ colors, status, liveness, waiting }: { colors: Colors; status: TicketStatus; liveness: Liveness; waiting: boolean }) {
-  const { messages: m } = useProgressLanguage();
-  if (waiting) return <StillDot color={colors.foregroundMuted} label={m.waiting} size={14} />;
-  switch (status) {
-    case "done":
-      return <Icon name="Check" size={14} color={colors.statusSuccess} />;
-    case "working":
-      return <WorkingIcon liveness={liveness} accent={colors.accent} warning={colors.statusWarning} size={14} />;
-    case "blocked":
-      return <Icon name="Ban" size={14} color={colors.statusDanger} />;
-    case "skipped":
-      return <Icon name="CircleSlash" size={14} color={colors.foregroundMuted} />;
-    default:
-      // Every step still ahead gets the same dot; "Waits for" says which ones are held up.
-      return <StillDot color={colors.foregroundMuted} label={m.waiting} size={14} />;
-  }
 }

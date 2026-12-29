@@ -12,7 +12,7 @@ interface Sqlite {
     path: string,
     options: { readOnly: boolean },
   ) => {
-    prepare(sql: string): { get(id: string): { labels?: string | null; record?: string | null } | undefined };
+    prepare(sql: string): { get(id: string): Record<string, string | null> | undefined };
     close(): void;
   };
 }
@@ -32,36 +32,47 @@ export interface AgentRecord {
   workspaceId: string | null;
   cwd: string | null;
   archived: boolean;
+  // In a turn now.
+  running: boolean;
 }
+
+// Labels as they were at an agent's last change, which writing one always moves
+// on. They are inside a record of 10 kB, and the panel's poll asks for every
+// agent on every board.
+const labelsRead = new Map<string, { updatedAt: string; labels: Labels }>();
 
 // Paseo's record of these agents and of every agent above them. An agent
 // Paseo doesn't list is left out.
 export function readAgents(ids: Iterable<string>): Map<string, AgentRecord> {
   const database = openDatabase();
   try {
-    const query = database.prepare("SELECT record_json AS record FROM agents WHERE id = ?");
+    // Archiving an agent need not move updated_at, so only its labels go by that.
+    const query = database.prepare(
+      "SELECT title, workspace_id AS workspaceId, cwd, archived_at AS archivedAt, last_status AS status, updated_at AS updatedAt FROM agents WHERE id = ?",
+    );
+    const labelsQuery = database.prepare("SELECT json_extract(record_json, '$.labels') AS labels FROM agents WHERE id = ?");
     const found = new Map<string, AgentRecord>();
     const wanted = new Set(ids);
     // A set visits what is added to it on the way.
     for (const id of wanted) {
       const row = query.get(id);
-      if (!row?.record) continue;
-      const { title, labels, workspaceId, cwd, archivedAt } = JSON.parse(row.record) as {
-        title?: string | null;
-        labels?: Labels | null;
-        workspaceId?: string | null;
-        cwd?: string | null;
-        archivedAt?: string | null;
-      };
-      const parentId = labels?.[PARENT_LABEL] || null;
+      if (!row) continue;
+      let labels = labelsRead.get(id);
+      if (labels?.updatedAt !== row.updatedAt) {
+        labels = { updatedAt: row.updatedAt!, labels: JSON.parse(labelsQuery.get(id)?.labels ?? "{}") as Labels };
+        labelsRead.set(id, labels);
+      }
+      const { role = null, [PARENT_LABEL]: parentId = null } = labels!.labels as Partial<Labels>;
+      const archived = row.archivedAt !== null;
       found.set(id, {
         id,
-        title: title ?? null,
-        role: labels?.role ?? null,
+        title: row.title,
+        role,
         parentId,
-        workspaceId: workspaceId ?? null,
-        cwd: cwd ?? null,
-        archived: Boolean(archivedAt),
+        workspaceId: row.workspaceId,
+        cwd: row.cwd,
+        archived,
+        running: !archived && row.status === "running",
       });
       if (parentId) wanted.add(parentId);
     }
