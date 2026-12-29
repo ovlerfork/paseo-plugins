@@ -34,6 +34,23 @@ export function openToRead(path: string): Promise<FileHandle> {
   return open(path, "r");
 }
 
+// What Progress uses of node:sqlite, which the Node types here don't include.
+interface Sqlite {
+  DatabaseSync: new (
+    path: string,
+    options: { readOnly: true },
+  ) => {
+    prepare(sql: string): { get(id: string): Record<string, string | null> | undefined };
+    close(): void;
+  };
+}
+
+export function openDatabaseToRead(path: string) {
+  // Loaded here: a shell never needs it, and Node 22 warns when it loads.
+  const { DatabaseSync } = process.getBuiltinModule("node:sqlite") as Sqlite;
+  return new DatabaseSync(path, { readOnly: true });
+}
+
 function stepsOf(folder: string, name: string): string[] {
   if (isAbsolute(name) || name.split(/[\\/]/).includes("..")) throw new Error(`${name} is not a name inside ${folder}.`);
   return name.split(sep);

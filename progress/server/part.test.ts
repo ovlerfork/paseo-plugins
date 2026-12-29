@@ -14,7 +14,7 @@ process.env.HOME = HOME;
 test.after(() => rm(HOME, { recursive: true, force: true }));
 
 // Paseo's record of its agents, as far as Progress reads it.
-const { DatabaseSync } = process.getBuiltinModule("node:sqlite") as {
+const { DatabaseSync } = (await import("node:sqlite" as string)) as {
   DatabaseSync: new (path: string) => { exec(sql: string): void; prepare(sql: string): { run(...values: string[]): void }; close(): void };
 };
 process.env.PASEO_HOME = HOME;

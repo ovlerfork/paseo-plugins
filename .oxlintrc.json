@@ -247,6 +247,12 @@
   },
   "overrides": [
     {
+      "files": ["*/server/system.ts"],
+      "rules": {
+        "no-restricted-properties": "off"
+      }
+    },
+    {
       "files": [
         "shell-yeah/shared/keys.ts",
         "shell-yeah/server/claude.ts",

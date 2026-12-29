@@ -2,25 +2,13 @@
 // its labels carry its role and the agent that started it.
 import { homedir } from "node:os";
 import { join } from "node:path";
+import { openDatabaseToRead } from "./system.ts";
 
 const PARENT_LABEL = "paseo.parent-agent-id";
 type Labels = Record<string, string>;
 
-// What Progress uses of node:sqlite, which the Node types here don't include.
-interface Sqlite {
-  DatabaseSync: new (
-    path: string,
-    options: { readOnly: boolean },
-  ) => {
-    prepare(sql: string): { get(id: string): Record<string, string | null> | undefined };
-    close(): void;
-  };
-}
-
 function openDatabase() {
-  // Loaded here: a shell never needs it, and Node 22 warns when it loads.
-  const { DatabaseSync } = process.getBuiltinModule("node:sqlite") as Sqlite;
-  return new DatabaseSync(join(process.env.PASEO_HOME || join(homedir(), ".paseo"), "paseo.db"), { readOnly: true });
+  return openDatabaseToRead(join(process.env.PASEO_HOME || join(homedir(), ".paseo"), "paseo.db"));
 }
 
 export interface AgentRecord {
