@@ -26,7 +26,7 @@ function fakePaseo() {
           refetch: async ({ cursor }: { cursor?: string }) => ({
             entries: cursor
               ? state.arrived.map((clientMessageId) => ({ timestamp: new Date().toISOString(), item: { type: "user_message", text: "", clientMessageId } }))
-              : [{ timestamp: new Date(Date.now() + 1000).toISOString(), item: { type: "assistant_message", text: "Working" } }],
+              : [{ timestamp: new Date(0).toISOString(), item: { type: "assistant_message", text: "Working" } }],
             hasOlder: !cursor,
             startCursor: cursor ? null : "older",
           }),
