@@ -1,7 +1,7 @@
 // Which lines leave the progress file when finished and removed tickets are
 // cleared from a run several agents share, and how a cleared ticket's lines go
 // back in. progress-file.ts does the reading and writing.
-import { isSettled, latestRun, reduceProgress, type ParsedLine } from "../shared/dashboard.ts";
+import { isSettled, latestRun, reduceProgress, type ParsedLine, type Ticket } from "../shared/dashboard.ts";
 import { EVENT_VERSION, type ProgressEvent } from "../shared/events.ts";
 import { unsent } from "../shared/questions.ts";
 
@@ -117,10 +117,26 @@ function hasNewDeliverable(own: ParsedLine[], deliverables: Set<string>): boolea
   return own.slice(updated + 1).some(({ event }) => event.type === "deliverable.add" && deliverables.has(event.id));
 }
 
+// The tickets opened by an agent whose own task, one another agent opened for
+// it, is not finished. They are parts of that task, which the panel counts.
+function partsOfOpenTasks(run: ParsedLine[], tickets: Ticket[]): Set<string> {
+  const openedBy = new Map(run.flatMap(({ event }) => (event.type === "ticket.add" ? [[event.id, event.by] as const] : [])));
+  const onTask = new Set(
+    tickets.flatMap((ticket) => (!isSettled(ticket) && ticket.ownerId !== openedBy.get(ticket.id) ? [ticket.ownerId] : [])),
+  );
+  return new Set(
+    tickets.flatMap(({ id }) => {
+      const by = openedBy.get(id);
+      return by && onTask.has(by) ? [id] : [];
+    }),
+  );
+}
+
 // The lines of the run's finished tickets and of its removed items. None when
 // one agent added every ticket: that list is the record of its own work. An
-// open question, an answer still to be sent or a flagged blocker keeps its ticket, and a restore or a new
-// deliverable keeps it until it is updated again.
+// unfinished task keeps the finished parts of it. An open question, an answer
+// still to be sent or a flagged blocker keeps its ticket, and a restore or a
+// new deliverable keeps it until it is updated again.
 function linesToClear(
   run: ParsedLine[],
   { clearedBefore, newest, now }: { clearedBefore: boolean; newest: Map<number, ProgressEvent>; now: Date },
@@ -131,6 +147,7 @@ function linesToClear(
   // With nothing left to do, the list on the panel is the record of the run.
   if (dashboard.run?.finished || dashboard.tickets.every(isSettled)) return [];
   const held = new Set([
+    ...partsOfOpenTasks(run, dashboard.tickets),
     ...dashboard.questions.open.map((question) => question.ticketId),
     ...dashboard.questions.answered.flatMap((question) => (unsent(question).length ? [question.ticketId] : [])),
     ...dashboard.stuck.flatMap((item) => (item.kind === "manual" ? [item.ticketId] : [])),

@@ -1,9 +1,9 @@
 // The tickets of other worktrees that belong on a board's panel, and the agents behind them.
-import type { Dashboard } from "../shared/dashboard.ts";
+import { isSettled, type Dashboard } from "../shared/dashboard.ts";
 import { NO_LEVELS, placeTickets, type Board, type Levels } from "../shared/levels.ts";
 import { type AgentRecord, readAgents, type Recorded } from "./agents.ts";
 import { readProgress, readRecorded, readRun } from "./progress-file.ts";
-import { type BoardFolder, listBoards } from "./store.ts";
+import { type BoardFolder, boardsRemovedSince, listBoards } from "./store.ts";
 
 type RecordedBoard = Board & { recorded: Recorded };
 
@@ -50,8 +50,37 @@ export async function readLevels(root: string, workspaceId: string, own: { direc
     ...others,
   ];
   // A board whose folder doesn't say which worktree it is for isn't listed.
-  const known = boards.some(({ directory }) => directory === own.directory) ? agents : agentsOn(shown);
+  let known = boards.some(({ directory }) => directory === own.directory) ? agents : agentsOn(shown);
+  const since = own.dashboard.run?.startedAt;
+  const gone = since ? await finishedOnRemoved(since, boards, own.directory) : [];
+  if (gone.length) {
+    const roots = new Set(shown.map((board) => board.root));
+    for (const board of gone) {
+      // A later worktree can have the same path, and its board the same ticket ids.
+      shown.push(roots.has(board.root) ? { ...board, root: `${board.root}#${shown.length}` } : board);
+      roots.add(board.root);
+    }
+    // What a board recorded of an agent can be needed for another's.
+    known = agentsOn([...boards, ...shown]);
+  }
   return known.size ? placeTickets(root, workspaceId, shown, known) : NO_LEVELS;
+}
+
+// What was finished in worktrees that are removed by now, so that a task still
+// counts those parts of it. Nothing there can be opened or answered any more.
+async function finishedOnRemoved(since: string, listed: AllBoards["boards"], own: string): Promise<RecordedBoard[]> {
+  const folders = [...listed.filter(({ removed, directory }) => removed && directory !== own), ...(await boardsRemovedSince(since))];
+  const { boards } = await withAgents(folders);
+  return boards.map(({ dashboard, ...board }) => ({
+    ...board,
+    dashboard: {
+      ...dashboard,
+      tickets: dashboard.tickets.filter(isSettled).map(({ source: _source, ...ticket }) => ticket),
+      questions: { open: [], answered: dashboard.questions.answered },
+      deliverables: [],
+      stuck: [],
+    },
+  }));
 }
 
 function agentsOn(boards: RecordedBoard[]): Map<string, AgentRecord> {

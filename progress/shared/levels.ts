@@ -19,6 +19,8 @@ export interface Board {
   root: string;
   dashboard: Dashboard;
   events: ProgressEvent[];
+  // Its worktree is removed: it only adds to a task on another board.
+  removed?: boolean;
 }
 
 // Every board counts its tickets from T01, so an id says nothing without its board.
@@ -143,7 +145,9 @@ export function placeTickets(root: string, workspaceId: string, boards: Board[],
   const current = new Set(
     near.flatMap(({ key, root: board, ticket }) => (board === root || !start || !isSettled(ticket) || ticket.statusSince >= start ? [topOf(key)] : [])),
   );
-  const shown = near.filter(({ key }) => current.has(topOf(key)));
+  const gone = new Set(boards.flatMap((board) => (board.removed ? [board.root] : [])));
+  const alone = new Set(near.flatMap(({ key, root: board }) => (gone.has(board) ? [key] : [])));
+  const shown = near.filter(({ key }) => current.has(topOf(key)) && !alone.has(topOf(key)));
   const keys = new Set(shown.map(({ key }) => key));
 
   const untagged: Levels["untagged"] = {};

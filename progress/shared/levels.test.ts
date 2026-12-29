@@ -177,6 +177,18 @@ test("work elsewhere that ended before this board's run began is left out, and s
   );
 });
 
+test("a task still counts what was finished in worktrees that are removed since", () => {
+  const list = boards(
+    ...task(),
+    on("/one", update("one", "T01", { status: "done" })),
+    // A task of nobody else's, done in a removed worktree: not listed again.
+    on("/gone", start("user", "Alone"), add("user", "T01", "A task of its own", 30), update("coord", "T01", { owner: "coord", status: "done" })),
+  ).map((board) => ({ ...board, removed: board.root === "/one" || board.root === "/gone" }));
+  const { tree } = treeOf("/task", "task", list);
+  assert.deepEqual(outline(tree.units), [["Checkout in one page", [["Address form", ["Compare sources"]], "Pay button"]]]);
+  assert.deepEqual([tree.units[0].below.done, tree.units[0].below.total], [1, 2]);
+});
+
 test("a ticket is abandoned once its owner and every agent above are closed, and comes last", () => {
   const agents = new Map(AGENTS);
   agents.set("stranger", link(null, null, "main", { archived: true }));

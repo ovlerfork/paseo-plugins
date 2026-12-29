@@ -2595,6 +2595,21 @@ test("finished tickets leave a shared run by themselves, and unfinished work sta
   assert.match((await w.runAs("two", "ticket", "add", "Ticket 05", "--estimate", "30")).text, /^Added T05/, "a cleared id is not handed out again");
 });
 
+test("an unfinished task keeps its finished parts, which leave with it", async (t) => {
+  const w = await worktree(t);
+  const ticket = (...argv: string[]) => ["ticket", ...argv];
+  const run = async (agent: string, argv: string[]) => assert.equal((await w.runAs(agent, ...argv)).code, 0);
+  // As `dispatch` leaves it: each task opened by the parent and given to the child.
+  await run("user", ["start", "Run"]);
+  await run("user", ticket("add", "Batch", "--estimate", "30", "--owner", "coordinator", "--status", "working"));
+  await run("user", ticket("add", "Later", "--estimate", "30"));
+  await run("coordinator", ticket("add", "Part", "--estimate", "30", "--owner", "worker", "--status", "working"));
+  await run("worker", ticket("update", "T03", "--status", "done"));
+  assert.deepEqual(ids((await w.dashboard()).dashboard.tickets), ["T01", "T02", "T03"]);
+  await run("coordinator", ticket("update", "T01", "--status", "done"));
+  assert.deepEqual(ids((await w.dashboard()).dashboard.tickets), ["T02"]);
+});
+
 test("a cleared ticket's id still works, and reopening it brings it back whole, in its place", async (t) => {
   const w = await sharedRun(t);
   w.at(20);

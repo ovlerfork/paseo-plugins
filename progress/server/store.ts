@@ -112,6 +112,21 @@ async function rootOf(directory: string): Promise<string> {
 
 const REMOVED_FOLDER = "removed-worktrees";
 
+// The boards moved aside since a time: those of the worktrees removed since then.
+export async function boardsRemovedSince(since: string, home = homedir()): Promise<BoardFolder[]> {
+  const removed = join(stateRoot(home), REMOVED_FOLDER);
+  const from = since.replace(/[:.]/g, "-");
+  const boards = await Promise.all(
+    (await foldersIn(removed))
+      .filter((name) => name.slice(-from.length) >= from)
+      .map(async (name) => {
+        const directory = join(removed, name);
+        return { root: await rootOf(directory), directory, removed: true };
+      }),
+  );
+  return boards.filter(({ root }) => root);
+}
+
 // The folder of every board, those moved aside included.
 export async function allFolders(home = homedir()): Promise<string[]> {
   const removed = join(stateRoot(home), REMOVED_FOLDER);
