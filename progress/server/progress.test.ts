@@ -656,51 +656,16 @@ test("each event records the Paseo agent that wrote it, from PASEO_AGENT_ID", as
   );
 });
 
-test("an agent hears about tickets another session added, once, on its next command", async (t) => {
+test("an agent is told nothing about tickets another session added", async (t) => {
   const w = await worktree(t);
   await w.runAs("a", "start", "Run");
   await w.runAs("a", "ticket", "add", "Ticket 01: Mine", "--estimate", "30");
-  assert.doesNotMatch((await w.runAs("a", "ticket", "update", "T01", "--status", "working")).text, /Another session/, "its own tickets are not news");
-
   await w.runAs("b", "ticket", "add", "Ticket 02: Theirs", "--estimate", "20");
   await w.run("ticket", "add", "Ticket 03: From a terminal", "--estimate", "20");
-  await w.runAs("b", "ticket", "add", "Ticket 04: Already done", "--estimate", "20", "--status", "done");
-  await w.runAs("b", "ticket", "add", "Ticket 05: Removed again", "--estimate", "20");
-  await w.runAs("b", "ticket", "remove", "T05");
 
-  const shown = await w.runAs("a", "show");
-  assert.match(
-    shown.text,
-    /Another session added 2 tickets since your last update:\n  T02  Ticket 02: Theirs\n  T03  Ticket 03: From a terminal\nThey are part of this run: work them in order after your current ticket\.$/,
-  );
-  const told = await w.runAs("a", "ticker", "set", "Building");
-  assert.equal(
-    told.text,
-    "Ticker: Building\n\nAnother session added 2 tickets since your last update:\n  T02  Ticket 02: Theirs\n  T03  Ticket 03: From a terminal\nThey are part of this run: work them in order after your current ticket.",
-  );
-  assert.equal((await w.runAs("a", "ticker", "set", "Still building")).text, "Ticker: Still building", "each alert shows once");
-
-  await w.runAs("b", "ticket", "add", "Ticket 06: One more", "--estimate", "20");
-  assert.match(
-    (await w.runAs("a", "ticket", "update", "T01", "--stage", "Review")).text,
-    /added a ticket since your last update:\n  T06  Ticket 06: One more\nIt is part of this run: work it in order after your current ticket\.$/,
-  );
-});
-
-test("an agent new to the run, a command outside Paseo, and a new run hear nothing", async (t) => {
-  const w = await worktree(t);
-  await w.runAs("a", "start", "Run", "--item-label", "Step");
-  await w.runAs("a", "ticket", "add", "First", "--estimate", "30");
-  assert.doesNotMatch((await w.runAs("b", "ticker", "set", "Joining")).text, /Another session/, "b reads show first");
-  assert.doesNotMatch((await w.runAs("b", "show")).text, /Another session/);
-  await w.runAs("b", "ticket", "add", "Second", "--estimate", "30");
-  assert.doesNotMatch((await w.run("ticker", "set", "From a terminal")).text, /Another session/);
-  assert.doesNotMatch((await w.runAs("a", "start", "Next run", "--item-label", "Step")).text, /Another session/);
-  await w.runAs("b", "ticket", "add", "Third", "--estimate", "30");
-  assert.match(
-    (await w.runAs("a", "ticker", "set", "Back")).text,
-    /Another session added a step since your last update:\n  T01  Third\nIt is part of this run: work it in order after your current step\.$/,
-  );
+  assert.match((await w.runAs("a", "show")).text, /T03  Not started  20m  Ticket 03: From a terminal$/m, "the board still lists them");
+  assert.doesNotMatch((await w.runAs("a", "show")).text, /Another session|work them/);
+  assert.equal((await w.runAs("a", "ticker", "set", "Building")).text, "Ticker: Building");
 });
 
 test("a ticket links to where it's written up: a file in the worktree or a link, changed or cleared later", async (t) => {
@@ -2670,21 +2635,6 @@ test("a ticket cleared while its ids were the newest can still be restored after
   assert.ok(!(await readFile(join(w.store, "progress.jsonl"), "utf8")).includes("Ticket 04"));
   assert.equal((await w.runAs("one", "ticket", "restore", "T01", "T04")).code, 0);
   assert.deepEqual(cleanBoard((await w.dashboard()).dashboard), [["T01", "T02", "T03", "T04", "T05"], ["A4", "A3", "A2", "A1"], []]);
-});
-
-test("an agent whose last write was cleared hears only about tickets added since", async (t) => {
-  const w = await sharedRun(t);
-  w.at(20);
-  await w.runAs("two", "ticket", "add", "Ticket 05", "--estimate", "30", "--status", "done");
-  w.at(21);
-  assert.doesNotMatch((await w.runAs("two", "ticker", "set", "Working")).text, /Another session/);
-  await w.runAs("one", "ticket", "add", "Ticket 06", "--estimate", "30");
-  w.at(22);
-  await w.runAs("two", "ticket", "add", "Ticket 07", "--estimate", "30", "--status", "done");
-  assert.doesNotMatch((await w.runAs("two", "show")).text, /Another session/, "it heard about T06 when it added T07");
-  w.at(23);
-  await w.runAs("one", "ticket", "add", "Ticket 08", "--estimate", "30");
-  assert.match((await w.runAs("two", "show")).text, /Another session added a ticket since your last update:\n  T08/);
 });
 
 test("nothing is cleared from one agent's own run, a settled run, or a repo that saves runs", async (t) => {

@@ -57,22 +57,6 @@ export async function readProgress(directory: string, now = new Date()): Promise
   return { configured: true, dashboard: cached.dashboard, panelOpened };
 }
 
-// The events of the latest run, oldest first.
-export async function readLatestRun(directory: string): Promise<ProgressEvent[]> {
-  return latestRun((await readParsed(directory))?.events ?? []).map(({ event }) => event);
-}
-
-// When the agent last wrote one of the current run's cleared lines.
-export function lastClearedBy(directory: string, run: ProgressEvent[], agentId: string): string | undefined {
-  const mark = `"by":${JSON.stringify(agentId)}`;
-  const lines = readClearedSync(directory, clearedFileName(run)).split("\n");
-  return lines
-    .filter((line) => line.includes(mark))
-    .map((line) => (JSON.parse(line) as ProgressEvent).ts)
-    .toSorted()
-    .at(-1);
-}
-
 // Appends what `write` builds from the file as it is now. Commands
 // that run at once take turns, so each sees the others' events and no two hand
 // out the same id. `write` may throw to append nothing.

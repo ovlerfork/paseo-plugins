@@ -25,7 +25,7 @@ Run `show` and continue an open run for this job. A Finished run is closed, so `
 - Give each an `--estimate`, plus `--waits-for` when it can't start before another and `--source` when a spec file or issue describes it.
 - For a job without tickets, add its steps and pass `--item-label Step` to `start`.
 
-Done when `show` lists every ticket with an estimate.
+Done when `show` lists each of your tickets with an estimate.
 
 ## 2. Work
 
@@ -39,7 +39,7 @@ Move each ticket through `--status working --stage Build`, then the stages `Revi
   - To copy text, select a hidden textarea and call `document.execCommand("copy")`. `navigator.clipboard` throws an error.
   - Check that each script parses before you add the page. One syntax error stops that whole script, and the page can open blank.
 - A ticket past its estimate with no update turns stuck. Keep its stage current, or raise its `--estimate`.
-- A ticket another session adds is part of the plan. Work it in order.
+- A run can hold other agents' tickets. Update your own, the ones you added or were given, and leave the others as they are.
 - `--status blocked` and `stuck set` are for things outside the run, like a service that's down or missing access.
 - Put this in a subagent's prompt, with the ticket id filled in. While you wait on it, its updates are the dashboard's only sign the work is moving:
 
@@ -53,7 +53,7 @@ Move each ticket through `--status working --stage Build`, then the stages `Revi
     or: paseo-progress ticker set "<what you are doing now>"
   ```
 
-Done when every ticket is done or skipped, or waits on a question.
+Done when each of your tickets is done or skipped, or waits on a question.
 
 ## 3. Ask
 
@@ -66,6 +66,6 @@ The user picks the question mode in Paseo's Settings, and `question ask` prints 
 
 ## 4. Finish
 
-The job is over when every ticket is done or skipped and every question is answered. While questions wait on the user, leave the run open and tell the user in chat which ones. Then `finish` with a one-line outcome, and settle whatever it lists if it refuses.
+Your job is over when each of your tickets is done or skipped and each of your questions is answered. While questions wait on the user, leave the run open and tell the user in chat which ones. Then `finish` with a one-line outcome. `finish` closes the whole run: if it refuses, settle what is yours, and if it lists other agents' tickets, questions or blockers, leave them and the run open.
 
 Done when `show` says Finished with the right outcome.

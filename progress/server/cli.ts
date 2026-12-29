@@ -11,8 +11,6 @@ import {
   appendProgress,
   clearFinished,
   InvalidEvent,
-  lastClearedBy,
-  readLatestRun,
   readProgress,
   type ClearedTickets,
   type EventDraft,
@@ -169,33 +167,6 @@ function unfinishedWork(dashboard: Dashboard): string[] {
     tickets.length ? `${label}s not done or skipped: ${tickets.map((ticket) => ticket.id).join(", ")}` : "",
     flagged.length ? `flagged blockers ${flagged.map((item) => item.id).join(", ")} (clear with "stuck clear")` : "",
   ].filter(Boolean);
-}
-
-// Tickets another session added since this agent last wrote to the run, still
-// to do. Nothing until the agent has written to the run: it reads `show` first.
-// Its last write may have been cleared with a finished ticket.
-function addedByOthers(directory: string, events: ProgressEvent[], dashboard: Dashboard, agentId: string | undefined): Ticket[] {
-  if (!agentId) return [];
-  const since = events.findLastIndex((event) => event.by === agentId);
-  const cleared = lastClearedBy(directory, events, agentId);
-  if (since === -1 && !cleared) return [];
-  const later = events.slice(since + 1).filter((event) => !cleared || event.ts > cleared);
-  const added = new Set(later.flatMap((event) => (event.type === "ticket.add" && event.by !== agentId ? [event.id] : [])));
-  return dashboard.tickets.filter((ticket) => added.has(ticket.id) && !isSettled(ticket));
-}
-
-function addedByOthersText(tickets: Ticket[], dashboard: Dashboard): string {
-  if (!tickets.length) return "";
-  const label = (dashboard.run?.itemLabel ?? "Ticket").toLowerCase();
-  const one = tickets.length === 1;
-  // Starts with a blank line, to follow the command's own output.
-  return [
-    "",
-    "",
-    `Another session added ${one ? `a ${label}` : `${tickets.length} ${label}s`} since your last update:`,
-    ...tickets.map((ticket) => `  ${ticket.id}  ${ticket.title}`),
-    `${one ? "It is" : "They are"} part of this run: work ${one ? "it" : "them"} in order after your current ${label}.`,
-  ].join("\n");
 }
 
 function shown(value: unknown) {
@@ -604,8 +575,7 @@ export async function runCli(argv: string[], options: CliOptions): Promise<numbe
       const root = progressRoot(options.cwd, options.agentCwd);
       const store = await findStore(root);
       const { dashboard } = await readProgress(store.directory, now());
-      const added = addedByOthersText(addedByOthers(store.directory, await readLatestRun(store.directory), dashboard, options.agentId), dashboard);
-      out(`Worktree: ${root}\n${modeLine(await readQuestionMode())}\n\n${dashboardText(dashboard, now().getTime())}${added}`);
+      out(`Worktree: ${root}\n${modeLine(await readQuestionMode())}\n\n${dashboardText(dashboard, now().getTime())}`);
       return 0;
     }
     const target = resolve(options.cwd, (argv[1] ?? DEFAULT_LAUNCHER).replace(/^~(?=$|\/)/, homedir()));
@@ -642,9 +612,7 @@ export async function runCli(argv: string[], options: CliOptions): Promise<numbe
           throw new UsageError(`The run "${state.dashboard.run!.title}" is finished. Start new work with: ${USAGE_NAME} start "<title>"`);
         }
         const { event, message: summary } = command.run({ positionals: parsed.positionals, values: parsed.values, state, cwd: options.cwd, root, mode });
-        const added =
-          command === commands.start ? "" : addedByOthersText(addedByOthers(store.directory, state.events, state.dashboard, options.agentId), state.dashboard);
-        return { event: [event].flat().map((draft) => ({ ...draft, by: options.agentId })), result: `${summary}${added}` };
+        return { event: [event].flat().map((draft) => ({ ...draft, by: options.agentId })), result: summary };
       },
       (text) => saveRunCopy(root, text),
     );
