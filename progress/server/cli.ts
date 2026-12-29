@@ -4,8 +4,8 @@ import { realpathSync, statSync } from "node:fs";
 import { relative, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { parseArgs } from "node:util";
-import { isSettled, type Dashboard, type NextIds, type Ticket } from "../shared/dashboard.ts";
-import { DELIVERABLE_KINDS, TICKET_STATUSES, type FileLink, type ProgressEvent } from "../shared/events.ts";
+import { isSettled, type Dashboard, type NextIds } from "../shared/dashboard.ts";
+import { DELIVERABLE_KINDS, TICKET_STATUSES, type FileLink } from "../shared/events.ts";
 import { QUESTION_MODE_RULES, type QuestionMode } from "../shared/question-modes.ts";
 import { appendProgress, clearFinished, InvalidEvent, readProgress, readRun, type ClearedTickets, type EventDraft } from "./progress-file.ts";
 import { outside, progressRoot } from "./paths.ts";
@@ -198,13 +198,14 @@ const commands: Record<string, Command> = {
     },
   },
   "ticket add": {
-    usage: `ticket add "<title>" --estimate <minutes> [--status <status>] [--stage <name>] [--waits-for <id>] [--source <path or http(s) URL>[=<label>]]`,
+    usage: `ticket add "<title>" --estimate <minutes> [--owner <agent id>] [--status <status>] [--stage <name>] [--waits-for <id>] [--source <path or http(s) URL>[=<label>]]`,
     summary:
       "Add a ticket. Prints its id (T01, T02, ...). --stage names the step in progress when it starts as working, like Build. --waits-for names a ticket it can't start before; that is the order of work, not a blocker. --source is where the ticket is written up, like its spec file or issue link.",
     options: {
       estimate: { type: "string" },
       status: { type: "string" },
       stage: { type: "string" },
+      owner: { type: "string" },
       "waits-for": { type: "string" },
       source: { type: "string" },
     },
@@ -217,13 +218,13 @@ const commands: Record<string, Command> = {
       const stage = stringOption(values.stage)?.trim() || undefined;
       const id = state.nextIds.ticket;
       return {
-        event: { type: "ticket.add", id, title, estimateMin, status: statusOption(values.status), stage, waitsFor, source },
+        event: { type: "ticket.add", id, title, estimateMin, owner: stringOption(values.owner), status: statusOption(values.status), stage, waitsFor, source },
         message: `Added ${id}: ${title} (${formatMinutes(estimateMin)})${stage ? `, stage ${stage}` : ""}${waitsFor ? `, waits for ${waitsFor}` : ""}${source ? `, source ${source.path ?? source.url}` : ""}`,
       };
     },
   },
   "ticket update": {
-    usage: `ticket update <id> [--status <status>] [--stage <name>] [--title <text>] [--estimate <minutes>] [--note <text>] [--waits-for <id>] [--source <path or http(s) URL>[=<label>]]`,
+    usage: `ticket update <id> [--owner <agent id>] [--status <status>] [--stage <name>] [--title <text>] [--estimate <minutes>] [--note <text>] [--waits-for <id>] [--source <path or http(s) URL>[=<label>]]`,
     summary: `Change a ticket. Statuses: ${TICKET_STATUSES.join(", ")}. --stage names the step in progress, like Build or Fixes ("" clears it). --waits-for names a ticket it can't start before ("" clears it); waiting is not stuck, so don't mark it blocked for that. --source is where the ticket is written up ("" clears it).`,
     options: {
       status: { type: "string" },
@@ -231,6 +232,7 @@ const commands: Record<string, Command> = {
       title: { type: "string" },
       estimate: { type: "string" },
       note: { type: "string" },
+      owner: { type: "string" },
       "waits-for": { type: "string" },
       source: { type: "string" },
     },
@@ -249,6 +251,7 @@ const commands: Record<string, Command> = {
         type: "ticket.update" as const,
         id: ticket.id,
         title: stringOption(values.title),
+        owner: stringOption(values.owner),
         estimateMin: minutesOption(values.estimate, "estimate"),
         status: statusOption(values.status),
         stage: stringOption(values.stage),
@@ -257,7 +260,7 @@ const commands: Record<string, Command> = {
         source: values.source === undefined ? undefined : String(values.source).trim() === "" ? ("" as const) : parseFile(String(values.source), cwd, root),
       };
       const changes = Object.entries(event).filter(([key, value]) => key !== "type" && key !== "id" && value !== undefined);
-      if (!changes.length) throw new UsageError("Nothing to change. Pass --status, --stage, --title, --estimate, --note, --waits-for, or --source.");
+      if (!changes.length) throw new UsageError("Nothing to change. Pass --owner, --status, --stage, --title, --estimate, --note, --waits-for, or --source.");
       return { event, message: `Updated ${ticket.id}: ${changes.map(([key, value]) => `${key} ${shown(value)}`).join(", ")}` };
     },
   },

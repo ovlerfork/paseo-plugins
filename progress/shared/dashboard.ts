@@ -36,6 +36,8 @@ export interface Ticket {
   waitsFor?: string;
   // Where the ticket is written up: a spec file or an issue link.
   source?: FileLink;
+  // The Paseo agent that owns the ticket. Dispatch records this explicitly.
+  ownerId?: string;
   // The Paseo agent that last added or updated it, when written from Paseo.
   agentId?: string;
   // Every status, stage and note change, starting with when it was added.
@@ -291,6 +293,7 @@ export function reduceProgress(
           history: [{ at: event.ts, status: event.status ?? "not_started", ...(event.stage ? { stage: event.stage } : {}) }],
           waitsFor: event.waitsFor,
           source: event.source,
+          ownerId: event.owner,
           agentId: event.by,
         });
         break;
@@ -319,6 +322,7 @@ export function reduceProgress(
         if (event.note !== undefined) ticket.note = event.note || undefined;
         if (event.waitsFor !== undefined) ticket.waitsFor = event.waitsFor || undefined;
         if (event.source !== undefined) ticket.source = event.source || undefined;
+        if (event.owner) ticket.ownerId = event.owner;
         if (event.by) ticket.agentId = event.by;
         break;
       }

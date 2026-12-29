@@ -55,6 +55,8 @@ export const eventSchema = z.discriminatedUnion("type", [
     id: text,
     title: text,
     estimateMin: minutes,
+    // The agent that owns this ticket. Dispatch fills it once the child starts.
+    owner: text.optional(),
     status: ticketStatusSchema.optional(),
     stage: text.optional(),
     // Another ticket in the run this one can't start until it's done.
@@ -68,6 +70,8 @@ export const eventSchema = z.discriminatedUnion("type", [
     id: text,
     title: text.optional(),
     estimateMin: minutes.optional(),
+    // Dispatch may correct ownership after the agent starts.
+    owner: text.optional(),
     status: ticketStatusSchema.optional(),
     // The step inside the ticket, like "Build" or "Fixes". Empty clears it.
     stage: z.string().trim().optional(),
