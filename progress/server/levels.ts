@@ -1,12 +1,14 @@
 // The tickets of other worktrees that belong on a board's panel, and the agents behind them.
 import type { Dashboard } from "../shared/dashboard.ts";
 import { NO_LEVELS, placeTickets, type Board, type Levels } from "../shared/levels.ts";
-import { type AgentRecord, readAgents } from "./agents.ts";
-import { readProgress, readRun } from "./progress-file.ts";
+import { type AgentRecord, readAgents, type Recorded } from "./agents.ts";
+import { readProgress, readRecorded, readRun } from "./progress-file.ts";
 import { listBoards } from "./store.ts";
 
+type RecordedBoard = Board & { recorded: Recorded };
+
 interface AllBoards {
-  boards: Array<Board & { directory: string }>;
+  boards: Array<RecordedBoard & { directory: string }>;
   agents: Map<string, AgentRecord>;
 }
 
@@ -28,6 +30,7 @@ async function readAll(): Promise<AllBoards> {
       directory,
       dashboard: (await readProgress(directory)).dashboard,
       events: await readRun(directory),
+      recorded: await readRecorded(directory),
     })),
   );
   return { boards, agents: agentsOn(boards) };
@@ -36,23 +39,34 @@ async function readAll(): Promise<AllBoards> {
 export async function readLevels(root: string, workspaceId: string, own: { directory: string; dashboard: Dashboard }): Promise<Levels> {
   const { boards, agents } = await readBoards();
   const others = boards.filter(({ directory }) => directory !== own.directory);
-  const shown: Board[] = [{ root, dashboard: own.dashboard, events: await readRun(own.directory) }, ...others];
+  const shown: RecordedBoard[] = [
+    { root, dashboard: own.dashboard, events: await readRun(own.directory), recorded: await readRecorded(own.directory) },
+    ...others,
+  ];
   // A board whose folder doesn't say which worktree it is for isn't listed.
   const known = others.length < boards.length ? agents : agentsOn(shown);
   return known.size ? placeTickets(root, workspaceId, shown, known) : NO_LEVELS;
 }
 
-function agentsOn(boards: Board[]): Map<string, AgentRecord> {
+function agentsOn(boards: RecordedBoard[]): Map<string, AgentRecord> {
   const ids = new Set(
     boards.flatMap(({ events }) => events.flatMap((event) => [event.by, "owner" in event ? event.owner : undefined])).filter((id) => id !== undefined),
   );
-  return ids.size ? agentsOf(ids) : new Map();
+  // An agent above another may be recorded on a different board than its own.
+  const recorded: Recorded = boards.reduce(
+    (all, board) => {
+      for (const [id, said] of board.recorded) all.set(id, { ...all.get(id), ...said });
+      return all;
+    },
+    new Map() as Map<string, object>,
+  );
+  return ids.size ? agentsOf(ids, recorded) : new Map();
 }
 
 // Without Paseo's list of agents the panel still shows its own board.
-function agentsOf(ids: Set<string>): Map<string, AgentRecord> {
+function agentsOf(ids: Set<string>, recorded: Recorded): Map<string, AgentRecord> {
   try {
-    return readAgents(ids);
+    return readAgents(ids, recorded);
   } catch (error) {
     console.error("Progress could not read Paseo's agents:", error);
     return new Map();

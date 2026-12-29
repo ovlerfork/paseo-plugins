@@ -8,10 +8,10 @@ import { basename } from "node:path";
 import type { PluginHandlerContext } from "@getpaseo/plugin/server";
 import { afterAnswer, answerInWords, choiceOf, isAsRecommended, recipientsOf, unsent, type Delivery, type Question } from "../shared/questions.ts";
 import type { Addressee } from "../shared/rpc.ts";
-import { readAgents, type AgentRecord } from "./agents.ts";
+import { readAgents, type AgentRecord, type Recorded } from "./agents.ts";
 import { onBoardChange } from "./board-changes.ts";
 import { findRoot } from "./paths.ts";
-import { appendProgress, readQuestions } from "./progress-file.ts";
+import { appendProgress, readQuestions, readRecorded } from "./progress-file.ts";
 import { findStore, listBoards, saveRunCopy } from "./store.ts";
 
 type Paseo = PluginHandlerContext["paseo"];
@@ -23,8 +23,8 @@ type QuestionInput = { directory: string; id: string };
 // For an archived one, the nearest open agent above it that works on the task,
 // then the agent itself, opened again. The user's own session at the top only
 // gets it when the agent's folder is gone, so that it can't be opened.
-export function receiverOf(recipient: string): { agent: AgentRecord; reopens: boolean } | null {
-  const records = readAgents([recipient]);
+export function receiverOf(recipient: string, recorded: Recorded): { agent: AgentRecord; reopens: boolean } | null {
+  const records = readAgents([recipient], recorded);
   const agent = records.get(recipient);
   if (!agent) return null;
   if (!agent.archived) return { agent, reopens: false };
@@ -41,23 +41,23 @@ function nameOf(agent: AgentRecord): string {
   return agent.title?.trim() || agent.id;
 }
 
-function messageFor(question: Question, recipient: string, receiver: AgentRecord): string {
+function messageFor(question: Question, recipient: string, receiver: AgentRecord, recorded: Recorded): string {
   return [
     `The user answered ${question.id} (${question.title}).`,
     answerInWords(question),
     "",
-    `Progress adds: ${noteFor(question, recipient, receiver)}`,
+    `Progress adds: ${noteFor(question, recipient, receiver, recorded)}`,
   ].join("\n");
 }
 
-function noteFor(question: Question, recipient: string, receiver: AgentRecord): string {
-  const recorded = "The answer is recorded, so don't run question answer for it.";
+function noteFor(question: Question, recipient: string, receiver: AgentRecord, recorded: Recorded): string {
+  const onRecord = "The answer is recorded, so don't run question answer for it.";
   if (receiver.id !== recipient) {
-    const asker = readAgents([recipient]).get(recipient);
-    return `${asker ? nameOf(asker) : recipient}, an agent below you, waited for this answer and is closed. The question was: ${question.question}\n${recorded}`;
+    const asker = readAgents([recipient], recorded).get(recipient);
+    return `${asker ? nameOf(asker) : recipient}, an agent below you, waited for this answer and is closed. The question was: ${question.question}\n${onRecord}`;
   }
-  if (recipient === question.askerId) return `${afterAnswer(question, question.answer!)} ${recorded}`;
-  return `You follow this question: ${question.question}\nIf you built on another answer, undo that work first. ${recorded}`;
+  if (recipient === question.askerId) return `${afterAnswer(question, question.answer!)} ${onRecord}`;
+  return `You follow this question: ${question.question}\nIf you built on another answer, undo that work first. ${onRecord}`;
 }
 
 const hash = (value: string) => createHash("sha256").update(value).digest("hex").slice(0, 32);
@@ -102,7 +102,8 @@ const sendingTo = new Set<string>();
 async function deliverTo(paseo: Paseo, directory: string, question: Question, recipient: string): Promise<void> {
   let delivery: Delivery = { recipient, state: "failed" };
   try {
-    const receiver = receiverOf(recipient);
+    const recorded = await readRecorded(directory);
+    const receiver = receiverOf(recipient, recorded);
     if (!receiver) throw new Error("Paseo no longer has this agent.");
     const target = receiver.agent.id;
     delivery.target = target;
@@ -111,7 +112,7 @@ async function deliverTo(paseo: Paseo, directory: string, question: Question, re
     sendingTo.add(target);
     try {
       const messageId =
-        same?.messageId ?? (await send(paseo, target, messageFor(question, recipient, receiver.agent), messageIdFor(directory, question, target)));
+        same?.messageId ?? (await send(paseo, target, messageFor(question, recipient, receiver.agent, recorded), messageIdFor(directory, question, target)));
       delivery = { recipient, target, messageId, state: "sent" };
     } finally {
       sendingTo.delete(target);
@@ -184,11 +185,11 @@ function named(questions: Question[], id: string): Question {
   return question;
 }
 
-function addressees(question: Question): Addressee[] {
+function addressees(question: Question, recorded: Recorded): Addressee[] {
   return (question.answer?.recipients ?? recipientsOf(question)).map((recipient) => {
     const last = question.deliveries.find((delivery) => delivery.recipient === recipient);
-    const agents = readAgents([recipient, ...(last?.target ? [last.target] : [])]);
-    const receiver = last?.state === "sent" ? { agent: agents.get(last.target!), reopens: false } : receiverOf(recipient);
+    const agents = readAgents([recipient, ...(last?.target ? [last.target] : [])], recorded);
+    const receiver = last?.state === "sent" ? { agent: agents.get(last.target!), reopens: false } : receiverOf(recipient, recorded);
     return {
       agentId: recipient,
       title: agents.get(recipient)?.title ?? null,
@@ -200,8 +201,9 @@ function addressees(question: Question): Addressee[] {
   });
 }
 
-export async function handleGetAddressees({ directory, id }: QuestionInput): Promise<Addressee[]> {
-  return addressees(named(await readQuestions(findStore(findRoot(directory)).directory), id));
+export async function handleGetAddressees(input: QuestionInput): Promise<Addressee[]> {
+  const { directory } = findStore(findRoot(input.directory));
+  return addressees(named(await readQuestions(directory), input.id), await readRecorded(directory));
 }
 
 // `text` is what the user sent. With the letter of an option they pressed, it
@@ -209,6 +211,7 @@ export async function handleGetAddressees({ directory, id }: QuestionInput): Pro
 export async function handleAnswerQuestion(input: QuestionInput & { choice?: string; text: string }, { paseo }: { paseo: Paseo }): Promise<Addressee[]> {
   const root = findRoot(input.directory);
   const { directory } = findStore(root);
+  const recorded = await readRecorded(directory);
   await appendProgress(
     directory,
     () => new Date(),
@@ -221,7 +224,13 @@ export async function handleAnswerQuestion(input: QuestionInput & { choice?: str
       const answer = { choice: option?.letter ?? choiceOf(question, text), ...(edited ? { words: text, edited } : {}) };
       const changedCourse = question.state === "building" && !isAsRecommended(question, answer) ? true : undefined;
       return {
-        event: { type: "question.answer", id: question.id, ...answer, changedCourse, recipients: recipientsOf(question).filter(receiverOf) },
+        event: {
+          type: "question.answer",
+          id: question.id,
+          ...answer,
+          changedCourse,
+          recipients: recipientsOf(question).filter((id) => receiverOf(id, recorded)),
+        },
         result: undefined,
       };
     },

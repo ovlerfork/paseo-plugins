@@ -45,6 +45,10 @@ export const eventSchema = z.discriminatedUnion("type", [
   }),
   // Closes the run. Nothing more is recorded on it; new work needs `run.start`.
   z.object({ ...base, type: z.literal("run.finish"), outcome: text }),
+  // What Paseo said of an agent in `id` when the run first had it as a writer or
+  // an owner, or had one below it. Paseo takes the parent label off a child when
+  // it archives the parent, so it can't be looked up later.
+  z.object({ ...base, type: z.literal("agent.record"), id: text, parent: text.optional(), role: text.optional(), title: text.optional() }),
   z.object({
     ...base,
     type: z.literal("ticket.add"),

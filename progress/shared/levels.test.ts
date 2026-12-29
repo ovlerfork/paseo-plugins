@@ -207,3 +207,13 @@ test("the panel folds every finished ticket, and only two or more", () => {
   assert.deepEqual(folded("done", "working", "not_started"), [], "one finished ticket isn't worth a fold row");
   assert.deepEqual(folded("done", "skipped", "done"), [], "once everything is finished, the whole list shows");
 });
+
+test("agents recorded above each other make no loop of tickets", () => {
+  const agents = new Map([
+    ["a", link("b", null, "main")],
+    ["b", link("a", null, "main")],
+  ]);
+  const list = boards(on("/loop", start("x", "Loop"), add("x", "T01", "One", 30, { owner: "a" }), add("x", "T02", "Two", 30, { owner: "b" })));
+  const { tickets } = placeTickets("/loop", "main", list, agents);
+  assert.equal(tickets.filter((ticket) => ticket.parent).length, 1);
+});

@@ -8,6 +8,7 @@ import { join } from "node:path";
 import { EMPTY_DASHBOARD, latestRun, parseProgress, reduceProgress, type Dashboard, type NextIds, type ParsedLine, type Ticket } from "../shared/dashboard.ts";
 import { EVENT_VERSION, eventSchema, PANEL_OPENED_NAME, PROGRESS_FILE_NAME, type ProgressEvent } from "../shared/events.ts";
 import { reduceQuestions, type Question } from "../shared/questions.ts";
+import { recordedIn, type Recorded } from "./agents.ts";
 import { CLEARED_NAME, clearedFileName, clearedTicketLines, clearText, heldIdLines, withLinesBack } from "./cleared.ts";
 import { withLock } from "./lock.ts";
 import { appendFileIn, makeFolder, writeFileIn } from "./system.ts";
@@ -40,6 +41,8 @@ const parsedFiles = new Map<string, { size: number; mtimeMs: number; ctimeMs: nu
 // Replaced file snapshots and their derived data can be collected together.
 const dashboards = new WeakMap<ReturnType<typeof parseProgress>, { dashboard: Dashboard; from: number; until: number }>();
 
+const recordedAgents = new WeakMap<ReturnType<typeof parseProgress>, Recorded>();
+
 // The dashboard at `now`, for the panel, the pills and `show`. Repeated reads
 // reuse the last one until the file changes or a stale or overdue time passes.
 // Stale and overdue checks use the daemon host's clock, the same clock the
@@ -64,6 +67,15 @@ export async function readRun(directory: string): Promise<ProgressEvent[]> {
   return latestRun(parsed?.events ?? []).map(({ event }) => event);
 }
 
+// What the file says of agents, in any run.
+export async function readRecorded(directory: string): Promise<Recorded> {
+  const parsed = await readParsed(directory);
+  if (!parsed) return new Map();
+  let recorded = recordedAgents.get(parsed);
+  if (!recorded) recordedAgents.set(parsed, (recorded = recordedIn(parsed.events.map(({ event }) => event))));
+  return recorded;
+}
+
 // The questions of every run in the file.
 export async function readQuestions(directory: string): Promise<Question[]> {
   const parsed = await readParsed(directory);
@@ -85,8 +97,8 @@ export async function readAllQuestions(directory: string): Promise<Question[]> {
 export async function appendProgress<T>(
   directory: string,
   now: () => Date,
-  // `events` is the latest run as it is now, oldest first.
-  write: (state: { dashboard: Dashboard; nextIds: NextIds; events: ProgressEvent[]; cleared: ClearedTickets }) => {
+  // `events` is the latest run as it is now, oldest first. `recorded` is what any run says of agents.
+  write: (state: { dashboard: Dashboard; nextIds: NextIds; events: ProgressEvent[]; recorded: Recorded; cleared: ClearedTickets }) => {
     event: EventDraft | EventDraft[];
     result: T;
   },
@@ -124,7 +136,8 @@ export async function appendProgress<T>(
         return ticket;
       },
     };
-    const { event, result } = write({ dashboard, nextIds, events, cleared });
+    const recorded = recordedIn(parsed.events.map(({ event }) => event));
+    const { event, result } = write({ dashboard, nextIds, events, recorded, cleared });
     const lines = [event].flat().map((draft) => {
       const checked = eventSchema.safeParse({ v: EVENT_VERSION, ts: now().toISOString(), ...withoutUndefined(draft) });
       if (!checked.success) {

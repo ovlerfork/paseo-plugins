@@ -5,16 +5,16 @@ import { relative, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { parseArgs } from "node:util";
 import { isSettled, type Dashboard, type NextIds } from "../shared/dashboard.ts";
-import { DELIVERABLE_KINDS, TICKET_STATUSES, type FileLink } from "../shared/events.ts";
+import { DELIVERABLE_KINDS, TICKET_STATUSES, type FileLink, type ProgressEvent } from "../shared/events.ts";
 import { QUESTION_MODE_RULES, type QuestionMode } from "../shared/question-modes.ts";
-import { appendProgress, clearFinished, InvalidEvent, readProgress, readRun, type ClearedTickets, type EventDraft } from "./progress-file.ts";
+import { appendProgress, clearFinished, InvalidEvent, readProgress, readRecorded, readRun, type ClearedTickets, type EventDraft } from "./progress-file.ts";
 import { outside, progressRoot } from "./paths.ts";
 import { installLauncher } from "./launcher.ts";
 import { clearRemovedWorktrees, findStore, historyFolder, saveRunCopy, rememberRoot } from "./store.ts";
 import { readQuestionMode } from "./question-mode.ts";
 import { dashboardText } from "../shared/show.ts";
 import { dashboardPart } from "../shared/part.ts";
-import { partOf } from "./agents.ts";
+import { agentRecords, partOf, recordedIn, type Recorded } from "./agents.ts";
 import { alreadyAnswered, askedBefore, boardOf, waitingAgents } from "./project-questions.ts";
 import { afterAnswer, choiceOf, isAsRecommended, recipientsOf } from "../shared/questions.ts";
 import { formatMinutes } from "../shared/format.ts";
@@ -35,6 +35,8 @@ class UsageError extends Error {}
 interface State {
   dashboard: Dashboard;
   nextIds: NextIds;
+  events: ProgressEvent[];
+  recorded: Recorded;
   cleared: ClearedTickets;
 }
 
@@ -563,6 +565,7 @@ async function cutToPart(dashboard: Dashboard, directory: string, agentId: strin
     part = partOf(
       agentId,
       events.flatMap((event) => event.by ?? []),
+      await readRecorded(directory),
     );
   } catch {}
   return part ? dashboardPart(dashboard, events, part) : { dashboard, leftOut: 0 };
@@ -669,7 +672,14 @@ export async function runCli(argv: string[], options: CliOptions): Promise<numbe
         }
         const { positionals, values } = parsed;
         const { event, message: summary } = command.run({ positionals, values, state, cwd: options.cwd, root, mode, agentId: options.agentId });
-        return { event: [event].flat().map((draft) => ({ ...draft, by: options.agentId })), result: summary };
+        const drafts: EventDraft[] = [event].flat();
+        // After a `run.start`, which the lines before it don't count for.
+        const agents = agentRecords(
+          [options.agentId, ...drafts.map((draft) => ("owner" in draft ? draft.owner : undefined))],
+          recordedIn(command === commands.start ? [] : state.events),
+          state.recorded,
+        );
+        return { event: [...drafts, ...agents].map((draft) => ({ ...draft, by: options.agentId })), result: summary };
       },
       (text) => saveRunCopy(root, text),
     );

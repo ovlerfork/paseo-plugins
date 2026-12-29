@@ -132,7 +132,10 @@ export function placeTickets(root: string, workspaceId: string, boards: Board[],
   for (const entry of near) {
     const from = entry.given ? agents.get(entry.owner!)?.parentId : entry.owner;
     const parent = taskOf(from, addedAt(entry.ticket), entry.key);
-    if (parent) parents.set(entry.key, parent);
+    // Agents recorded above each other would make a loop of tickets.
+    let above = parent;
+    while (above && above !== entry.key) above = parents.get(above);
+    if (parent && !above) parents.set(entry.key, parent);
   }
 
   const start = boards.find((board) => board.root === root)?.dashboard.run?.startedAt;

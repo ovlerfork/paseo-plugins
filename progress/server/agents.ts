@@ -1,7 +1,9 @@
 // Who an agent's `show` is about, read from Paseo's own record of each agent:
-// its labels carry its role and the agent that started it.
+// its labels carry its role and the agent that started it. What a label no
+// longer says comes from what the progress file recorded of the agent.
 import { homedir } from "node:os";
 import { join } from "node:path";
+import type { ProgressEvent } from "../shared/events.ts";
 import { openDatabaseToRead } from "./system.ts";
 
 const PARENT_LABEL = "paseo.parent-agent-id";
@@ -24,6 +26,21 @@ export interface AgentRecord {
   running: boolean;
 }
 
+// What progress files recorded of agents, by id.
+export type Recorded = ReadonlyMap<string, { parent?: string; role?: string; title?: string }>;
+const NOTHING_RECORDED: Recorded = new Map();
+
+// The later line wins, field by field.
+export function recordedIn(events: ProgressEvent[]): Recorded {
+  const recorded = new Map<string, { parent?: string; role?: string; title?: string }>();
+  for (const event of events) {
+    if (event.type !== "agent.record") continue;
+    const { v: _v, ts: _ts, by: _by, type: _type, id, ...said } = event;
+    recorded.set(id, { ...recorded.get(id), ...said });
+  }
+  return recorded;
+}
+
 // Labels as they were at an agent's last change, which writing one always moves
 // on. They are inside a record of 10 kB, and the panel's poll asks for every
 // agent on every board.
@@ -31,7 +48,7 @@ const labelsRead = new Map<string, { updatedAt: string; labels: Labels }>();
 
 // Paseo's record of these agents and of every agent above them. An agent
 // Paseo doesn't list is left out.
-export function readAgents(ids: Iterable<string>): Map<string, AgentRecord> {
+export function readAgents(ids: Iterable<string>, recorded = NOTHING_RECORDED): Map<string, AgentRecord> {
   const database = openDatabase();
   try {
     // Archiving an agent need not move updated_at, so only its labels go by that.
@@ -50,11 +67,12 @@ export function readAgents(ids: Iterable<string>): Map<string, AgentRecord> {
         labels = { updatedAt: row.updatedAt!, labels: JSON.parse(labelsQuery.get(id)?.labels ?? "{}") as Labels };
         labelsRead.set(id, labels);
       }
-      const { role = null, [PARENT_LABEL]: parentId = null } = labels!.labels as Partial<Labels>;
+      const before = recorded.get(id);
+      const { role = before?.role ?? null, [PARENT_LABEL]: parentId = before?.parent ?? null } = labels!.labels as Partial<Labels>;
       const archived = row.archivedAt !== null;
       found.set(id, {
         id,
-        title: row.title,
+        title: row.title ?? before?.title ?? null,
         role,
         parentId,
         workspaceId: row.workspaceId,
@@ -70,6 +88,23 @@ export function readAgents(ids: Iterable<string>): Map<string, AgentRecord> {
   }
 }
 
+// The lines to add for these agents and those above them, when a run doesn't
+// have them yet. None when Paseo's record can't be read, which fails no command:
+// the next one tries again.
+export function agentRecords(ids: Iterable<string | undefined>, inRun: Recorded, recorded: Recorded) {
+  const missing = [...new Set(ids)].filter((id): id is string => id !== undefined && !inRun.has(id));
+  if (!missing.length) return [];
+  try {
+    return [...readAgents(missing, recorded).values()].flatMap(({ id, parentId, role, title }) =>
+      inRun.has(id)
+        ? []
+        : [{ type: "agent.record" as const, id, parent: parentId ?? undefined, role: role?.trim() || undefined, title: title?.trim() || undefined }],
+    );
+  } catch {
+    return [];
+  }
+}
+
 // The agents among `writers` whose tickets `self` reads, or null for the whole
 // board. They are the nearest coordinator, `self` included, and everyone below
 // it. With no coordinator, they are the agent the user's own session started,
@@ -79,7 +114,7 @@ export function readAgents(ids: Iterable<string>): Map<string, AgentRecord> {
 //
 // Paseo keeps every agent it ever had in paseo.db (0.23.0 on), thousands of
 // them, so only the agents on the way up are read, each by its id.
-export function partOf(self: string, writers: Iterable<string>): Set<string> | null {
+export function partOf(self: string, writers: Iterable<string>, recorded = NOTHING_RECORDED): Set<string> | null {
   const database = openDatabase();
   try {
     const query = database.prepare("SELECT json_extract(record_json, '$.labels') AS labels FROM agents WHERE id = ?");
@@ -89,7 +124,14 @@ export function partOf(self: string, writers: Iterable<string>): Set<string> | n
       let labels = read.get(id);
       if (labels === undefined) {
         const row = query.get(id);
-        labels = row ? (JSON.parse(row.labels ?? "{}") as Labels) : null;
+        const before = recorded.get(id);
+        labels = row
+          ? {
+              ...(before?.parent ? { [PARENT_LABEL]: before.parent } : {}),
+              ...(before?.role ? { role: before.role } : {}),
+              ...(JSON.parse(row.labels ?? "{}") as Labels),
+            }
+          : null;
         read.set(id, labels);
       }
       return labels;

@@ -10,7 +10,7 @@ import { runCli } from "../progress/server/cli.ts";
 // Not in the Node types here.
 const { DatabaseSync } = (await import("node:sqlite" as string)) as any;
 
-export type Agents = Record<string, { title?: string; parent?: string; archived?: boolean; cwd?: string; workspace?: string }>;
+export type Agents = Record<string, { title?: string; parent?: string; role?: string; archived?: boolean; cwd?: string; workspace?: string }>;
 
 // A home of its own, with a repository, a Paseo database and the agents in it.
 export function setup(t: TestContext, agents: Agents, worktrees: string[] = []) {
@@ -38,11 +38,11 @@ export function setup(t: TestContext, agents: Agents, worktrees: string[] = []) 
     database.exec(
       "CREATE TABLE IF NOT EXISTS agents (id TEXT PRIMARY KEY, title TEXT, workspace_id TEXT, cwd TEXT, archived_at TEXT, last_status TEXT, updated_at TEXT, record_json TEXT)",
     );
-    for (const [id, { title = id, parent, archived, cwd = shop, workspace = null }] of Object.entries(agents)) {
-      const labels = parent ? { "paseo.parent-agent-id": parent } : {};
+    for (const [id, { title = id, parent, role, archived, cwd = shop, workspace = null }] of Object.entries(agents)) {
+      const labels = { ...(parent ? { "paseo.parent-agent-id": parent } : {}), ...(role ? { role } : {}) };
       database
         .prepare("INSERT OR REPLACE INTO agents (id, title, workspace_id, cwd, archived_at, updated_at, record_json) VALUES (?, ?, ?, ?, ?, ?, ?)")
-        .run(id, title, workspace, cwd, archived ? "2026-12-29T00:00:00Z" : null, "2026-12-29T00:00:00Z", JSON.stringify({ labels }));
+        .run(id, title, workspace, cwd, archived ? "2026-12-29T00:00:00Z" : null, new Date().toISOString(), JSON.stringify({ labels }));
     }
     database.close();
   };

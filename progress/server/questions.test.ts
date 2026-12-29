@@ -2,7 +2,8 @@ import assert from "node:assert/strict";
 import { mkdirSync, rmSync, writeFileSync } from "node:fs";
 import { basename, join } from "node:path";
 import test from "node:test";
-import { appendProgress, readProgress, readQuestions } from "./progress-file.ts";
+import { handleGetDashboard } from "./dashboard.ts";
+import { appendProgress, readProgress, readQuestions, readRun } from "./progress-file.ts";
 import { handleAnswerQuestion, handleGetAddressees, handleSendAnswerAgain, sendWhatFailedTo, startSendingAnswers } from "./questions.ts";
 import { type Agents, ASK, run, setup, until } from "../../test-support/progress-boards.ts";
 import { clearRemovedWorktrees, findStore } from "./store.ts";
@@ -120,6 +121,51 @@ test("the answer to an archived agent goes to the open agent above it on the tas
   await handleAnswerQuestion({ directory: shop, id: "Q1", choice: "A", text: "Blue" }, { paseo });
   assert.equal(sent[0].to, "coordinator");
   assert.match(sent[0].text, /worker, an agent below you, waited for this answer and is closed\. The question was: Which colour\?/);
+});
+
+test("what Paseo takes off a child when it archives the parent comes from the record", async (t) => {
+  const agents: Agents = { user: {}, lead: { parent: "user" }, coord: { parent: "lead", role: "coordinator" }, worker: { parent: "coord" } };
+  const {
+    shop,
+    trees: [unit],
+    save,
+  } = setup(t, agents, ["unit"]);
+  await run(shop, "user", "start", "Task");
+  await run(shop, "user", "ticket", "add", "The task", "--estimate", "60", "--owner", "coord");
+  await run(unit, "coord", "start", "Unit");
+  await run(unit, "coord", "ticket", "add", "A part", "--estimate", "30", "--owner", "worker");
+  await run(unit, "user", "ticket", "add", "Not theirs", "--estimate", "30");
+  await run(unit, "worker", ...ASK);
+  const records = async () => (await readRun(findStore(unit).directory)).filter((event) => event.type === "agent.record");
+  assert.deepEqual(
+    (await records()).map(({ id, parent, role, title }) => [id, parent, role, title]),
+    [
+      ["coord", "lead", "coordinator", "coord"],
+      ["lead", "user", undefined, "lead"],
+      ["user", undefined, undefined, "user"],
+      ["worker", "coord", undefined, "worker"],
+    ],
+    "each once, with all above",
+  );
+
+  // The coordinator is archived: Paseo takes the label off its child in another workspace.
+  agents.coord.archived = true;
+  delete agents.worker.parent;
+  save();
+  await run(unit, "worker", "ticket", "update", "T01", "--stage", "Build");
+  assert.equal((await records()).length, 4, "a later write adds no second record");
+
+  const poll = await handleGetDashboard({ workspaceId: "ws", workspaceDirectory: shop }, {} as Parameters<typeof handleGetDashboard>[1]);
+  assert.ok("levels" in poll);
+  assert.equal(poll.levels.tickets.find((ticket) => ticket.board === unit && ticket.id === "T01")?.parent, `T01@${shop}`);
+  const shown = await run(unit, "worker", "show");
+  assert.match(shown.text, /^1 other ticket is left out/m);
+  assert.doesNotMatch(shown.text, /Not theirs/);
+
+  agents.worker.archived = true;
+  save();
+  const [{ receiver }] = await handleAnswerQuestion({ directory: unit, id: "Q1", text: "Blue" }, { paseo: fakePaseo().paseo });
+  assert.equal(receiver?.id, "lead", "the open agent above on the task, past the archived coordinator");
 });
 
 test("an answer that did not arrive stays on record, is sent when the agent opens, and chooses its receiver again", async (t) => {

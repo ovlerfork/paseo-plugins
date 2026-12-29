@@ -21,7 +21,7 @@ export async function readInbox(named: { board?: string; id?: string } = {}): Pr
   const { boards, agents } = await readBoards();
   const list = boards.flatMap((board) => {
     const { open, answered } = board.dashboard.questions;
-    const undelivered = answered.filter((question) => unsent(question).some((recipient) => receiverOf(recipient)));
+    const undelivered = answered.filter((question) => unsent(question).some((recipient) => receiverOf(recipient, board.recorded)));
     return [...open, ...undelivered].map((question) => entryOf(board, question, agents));
   });
   if (named.id && !list.some(({ board, question }) => board === named.board && question.id === named.id)) {
