@@ -130,6 +130,8 @@ export function placeTickets(root: string, workspaceId: string, boards: Board[],
     }
     return undefined;
   };
+  const gone = new Set(boards.flatMap((board) => (board.removed ? [board.root] : [])));
+  const byKey = new Map(near.map((entry) => [entry.key, entry]));
   const parents = new Map<string, string>();
   for (const entry of near) {
     const from = entry.given ? agents.get(entry.owner!)?.parentId : entry.owner;
@@ -137,7 +139,9 @@ export function placeTickets(root: string, workspaceId: string, boards: Board[],
     // Agents recorded above each other would make a loop of tickets.
     let above = parent;
     while (above && above !== entry.key) above = parents.get(above);
-    if (parent && !above) parents.set(entry.key, parent);
+    // What was done in a removed worktree before a task was opened is no part of it.
+    const older = parent !== undefined && gone.has(entry.root) && addedAt(byKey.get(parent)!.ticket) > addedAt(entry.ticket);
+    if (parent && !above && !older) parents.set(entry.key, parent);
   }
 
   const start = boards.find((board) => board.root === root)?.dashboard.run?.startedAt;
@@ -145,7 +149,6 @@ export function placeTickets(root: string, workspaceId: string, boards: Board[],
   const current = new Set(
     near.flatMap(({ key, root: board, ticket }) => (board === root || !start || !isSettled(ticket) || ticket.statusSince >= start ? [topOf(key)] : [])),
   );
-  const gone = new Set(boards.flatMap((board) => (board.removed ? [board.root] : [])));
   const alone = new Set(near.flatMap(({ key, root: board }) => (gone.has(board) ? [key] : [])));
   const shown = near.filter(({ key }) => current.has(topOf(key)) && !alone.has(topOf(key)));
   const keys = new Set(shown.map(({ key }) => key));

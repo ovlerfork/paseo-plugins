@@ -211,6 +211,10 @@ The progress file, `progress.jsonl`, holds one JSON event per line, each with a 
 
 ## Changelog
 
+### 1.19.2
+
+- [Fixed] **Tasks count their finished parts.** A task with parts showed only the unfinished ones, such as 0/3 with most of its work done. It now keeps the finished parts until the whole task is finished, and counts those done in worktrees that have been removed since.
+
 ### 1.19.1
 
 - [Fixed] **An open question stays until you answer it.** A new run used to drop the questions still open from the run before. Now they stay in the panel, the pill and **Questions**, and the answer still reaches the agent. Those that 1.19.0 moved away come back.

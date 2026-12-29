@@ -189,6 +189,12 @@ test("a task still counts what was finished in worktrees that are removed since"
   assert.deepEqual([tree.units[0].below.done, tree.units[0].below.total], [1, 2]);
 });
 
+test("work in a removed worktree is no part of a task that was opened after it", () => {
+  const earlier = on("/gone", start("coord", "Earlier"), add("coord", "T01", "Done before", 30), update("one", "T01", { owner: "one", status: "done" }));
+  const list = boards(earlier, ...task()).map((board) => ({ ...board, removed: board.root === "/gone" }));
+  assert.equal(treeOf("/task", "task", list).tree.units[0].below.done, 0);
+});
+
 test("a ticket is abandoned once its owner and every agent above are closed, and comes last", () => {
   const agents = new Map(AGENTS);
   agents.set("stranger", link(null, null, "main", { archived: true }));
