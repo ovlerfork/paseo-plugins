@@ -114,7 +114,7 @@ test("an answer goes to the agent that asked and to each follower, and joins a r
       ["third", "steer"],
     ],
   );
-  assert.match(sent[0].text, /^The user answered Q1 \(Colour\)\.\nB: Green\nBuild it now\./);
+  assert.match(sent[0].text, /^The user answered Q1 \(Colour\)\.\nB: Green\n\nProgress adds: Build it now\./);
   assert.match(sent[1].text, /You follow this question: Which colour\?/);
   await handleSendAnswerAgain({ directory: shop, id: "Q1" }, { paseo });
   assert.equal(sent.length, 3, "what arrived is not sent again");
@@ -132,13 +132,13 @@ test("an agent that builds ahead is told to undo it, and that the user changed t
     await handleAnswerQuestion({ directory: shop, id, choice, text }, { paseo });
     return sent.at(-1)!.text;
   };
-  assert.match(await answer("Q1", "A", "Blue"), /\nA: Blue\nCarry on with it\./);
-  assert.match(await answer("Q2", "B", "Green"), /\nB: Green\nUndo the work built on your recommendation and build B before/);
+  assert.match(await answer("Q1", "A", "Blue"), /\nA: Blue\n\nProgress adds: Carry on with it\./);
+  assert.match(await answer("Q2", "B", "Green"), /\nB: Green\n\nProgress adds: Undo the work built on your recommendation and build B before/);
   assert.match(
     await answer("Q3", "A", "Blue, but darker"),
-    /\nA \(Blue\), but the user changed its text\. Go by the changed text: Blue, but darker\nUndo the work built on your recommendation and build this answer/,
+    /\nA \(Blue\), but the user changed its text\. Go by the changed text: Blue, but darker\n\nProgress adds: Undo the work built on your recommendation and build this answer/,
   );
-  assert.match(await answer("Q4", undefined, "No colour at all"), /\nThe user's own answer, none of the options: No colour at all\nUndo/);
+  assert.match(await answer("Q4", undefined, "No colour at all"), /\nThe user's own answer, none of the options: No colour at all\n\nProgress adds: Undo/);
   const answers = (await readProgress(findStore(shop).directory)).dashboard.questions.answered.map(({ id, answer: given }) => [
     id,
     given!.choice,
@@ -172,7 +172,7 @@ test("the answer to an archived agent goes to the open agent above it on the tas
   const { paseo, sent } = fakePaseo();
   await handleAnswerQuestion({ directory: shop, id: "Q1", choice: "A", text: "Blue" }, { paseo });
   assert.equal(sent[0].to, "coordinator");
-  assert.match(sent[0].text, /The agent that waited for this, worker, is closed, so the answer comes to you\. It had asked: Which colour\?/);
+  assert.match(sent[0].text, /worker, an agent below you, waited for this answer and is closed\. The question was: Which colour\?/);
 });
 
 test("an answer that did not arrive stays on record, is sent when the agent opens, and chooses its receiver again", async (t) => {
@@ -213,6 +213,16 @@ test("a message Paseo is unsure about is looked up before it is sent under a new
   const [second] = await handleAnswerQuestion({ directory: shop, id: "Q2", choice: "A", text: "Blue" }, { paseo });
   assert.equal(second.state, "sent");
   assert.equal(sent.length, 1, "it had arrived");
+});
+
+test("an answer for an agent Paseo no longer has is only recorded", async (t) => {
+  const { shop } = setup(t, { other: {} });
+  await run(shop, "deleted", "start", "Shop");
+  await run(shop, "deleted", ...ASK);
+  const { paseo, sent } = fakePaseo();
+  assert.deepEqual((await handleGetAddressees({ directory: shop, id: "Q1" }))[0].receiver, null, "the form says so");
+  assert.deepEqual(await handleAnswerQuestion({ directory: shop, id: "Q1", choice: "A", text: "Blue" }, { paseo }), []);
+  assert.equal(sent.length, 0);
 });
 
 test("the same reference on two boards never shares a message id", async (t) => {

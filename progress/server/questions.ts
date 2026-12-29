@@ -42,15 +42,22 @@ function nameOf(agent: AgentRecord): string {
 }
 
 function messageFor(question: Question, recipient: string, receiver: AgentRecord): string {
-  const lines = [`The user answered ${question.id} (${question.title}).`, answerInWords(question)];
+  return [
+    `The user answered ${question.id} (${question.title}).`,
+    answerInWords(question),
+    "",
+    `Progress adds: ${noteFor(question, recipient, receiver)}`,
+  ].join("\n");
+}
+
+function noteFor(question: Question, recipient: string, receiver: AgentRecord): string {
+  const recorded = "The answer is recorded, so don't run question answer for it.";
   if (receiver.id !== recipient) {
     const asker = readAgents([recipient]).get(recipient);
-    lines.push(
-      `The agent that waited for this, ${asker ? nameOf(asker) : recipient}, is closed, so the answer comes to you. It had asked: ${question.question}`,
-    );
-  } else if (recipient === question.askerId) lines.push(afterAnswer(question, question.answer!));
-  else lines.push(`You follow this question: ${question.question}\nIf you built on another answer, undo that work first.`);
-  return [...lines, "Progress has this answer already, so don't run question answer for it."].join("\n");
+    return `${asker ? nameOf(asker) : recipient}, an agent below you, waited for this answer and is closed. The question was: ${question.question}\n${recorded}`;
+  }
+  if (recipient === question.askerId) return `${afterAnswer(question, question.answer!)} ${recorded}`;
+  return `You follow this question: ${question.question}\nIf you built on another answer, undo that work first. ${recorded}`;
 }
 
 const hash = (value: string) => createHash("sha256").update(value).digest("hex").slice(0, 32);
@@ -206,7 +213,10 @@ export async function handleAnswerQuestion(input: QuestionInput & { choice?: str
       const edited = option !== undefined && text !== option.label;
       const answer = { choice: option?.letter ?? choiceOf(question, text), ...(edited ? { words: text, edited } : {}) };
       const changedCourse = question.state === "building" && !isAsRecommended(question, answer) ? true : undefined;
-      return { event: { type: "question.answer", id: question.id, ...answer, changedCourse, recipients: recipientsOf(question) }, result: undefined };
+      return {
+        event: { type: "question.answer", id: question.id, ...answer, changedCourse, recipients: recipientsOf(question).filter(receiverOf) },
+        result: undefined,
+      };
     },
     (text) => saveRunCopy(root, text),
   );
