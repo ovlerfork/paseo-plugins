@@ -4,7 +4,7 @@
 // Only runs the user asks to save are written into the repo, one file per run.
 import { createHash } from "node:crypto";
 import { existsSync, realpathSync } from "node:fs";
-import { readdir, realpath, stat } from "node:fs/promises";
+import { readdir, readFile, realpath, stat } from "node:fs/promises";
 import { homedir } from "node:os";
 import { basename, join, normalize, resolve } from "node:path";
 import { latestRun, parseProgress } from "../shared/dashboard.ts";
@@ -44,6 +44,25 @@ export function outsideDirectory(root: string, home = homedir()): string {
 
 function folderName(root: string): string {
   return `${basename(root)}-${createHash("sha1").update(root).digest("hex").slice(0, 8)}`;
+}
+
+// The worktree a folder here belongs to. The folder's own name only has a hash of it.
+const ROOT_NAME = "root";
+
+export async function rememberRoot(directory: string, root: string): Promise<void> {
+  const real = await realpath(root);
+  if ((await readFile(join(directory, ROOT_NAME), "utf8").catch(() => "")) !== real) await writeFileIn(directory, ROOT_NAME, real, { atomic: true });
+}
+
+// Every worktree with progress on this computer. Those that were removed since are left out.
+export async function listBoards(home = homedir()): Promise<Array<{ root: string; directory: string }>> {
+  const boards = await Promise.all(
+    (await foldersIn(stateRoot(home))).map(async (name) => {
+      const directory = join(stateRoot(home), name);
+      return { root: await readFile(join(directory, ROOT_NAME), "utf8").catch(() => ""), directory };
+    }),
+  );
+  return boards.filter(({ root }) => root && existsSync(root));
 }
 
 const REMOVED_FOLDER = "removed-worktrees";

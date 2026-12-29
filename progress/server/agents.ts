@@ -12,9 +12,53 @@ interface Sqlite {
     path: string,
     options: { readOnly: boolean },
   ) => {
-    prepare(sql: string): { get(id: string): { labels: string | null } | undefined };
+    prepare(sql: string): { get(id: string): { labels?: string | null; record?: string | null } | undefined };
     close(): void;
   };
+}
+
+function openDatabase() {
+  // Loaded here: a shell never needs it, and Node 22 warns when it loads.
+  const { DatabaseSync } = process.getBuiltinModule("node:sqlite") as Sqlite;
+  return new DatabaseSync(join(process.env.PASEO_HOME || join(homedir(), ".paseo"), "paseo.db"), { readOnly: true });
+}
+
+export interface AgentRecord {
+  id: string;
+  title: string | null;
+  role: string | null;
+  // The agent that started it. None for the user's own sessions.
+  parentId: string | null;
+  workspaceId: string | null;
+  archived: boolean;
+}
+
+// Paseo's record of these agents and of every agent above them. An agent
+// Paseo doesn't list is left out.
+export function readAgents(ids: Iterable<string>): Map<string, AgentRecord> {
+  const database = openDatabase();
+  try {
+    const query = database.prepare("SELECT record_json AS record FROM agents WHERE id = ?");
+    const found = new Map<string, AgentRecord>();
+    const wanted = new Set(ids);
+    // A set visits what is added to it on the way.
+    for (const id of wanted) {
+      const row = query.get(id);
+      if (!row?.record) continue;
+      const { title, labels, workspaceId, archivedAt } = JSON.parse(row.record) as {
+        title?: string | null;
+        labels?: Labels | null;
+        workspaceId?: string | null;
+        archivedAt?: string | null;
+      };
+      const parentId = labels?.[PARENT_LABEL] || null;
+      found.set(id, { id, title: title ?? null, role: labels?.role ?? null, parentId, workspaceId: workspaceId ?? null, archived: Boolean(archivedAt) });
+      if (parentId) wanted.add(parentId);
+    }
+    return found;
+  } finally {
+    database.close();
+  }
 }
 
 // The agents among `writers` whose tickets `self` reads, or null for the whole
@@ -27,9 +71,7 @@ interface Sqlite {
 // Paseo keeps every agent it ever had in paseo.db (0.23.0 on), thousands of
 // them, so only the agents on the way up are read, each by its id.
 export function partOf(self: string, writers: Iterable<string>): Set<string> | null {
-  // Loaded here: a shell never needs it, and Node 22 warns when it loads.
-  const { DatabaseSync } = process.getBuiltinModule("node:sqlite") as Sqlite;
-  const database = new DatabaseSync(join(process.env.PASEO_HOME || join(homedir(), ".paseo"), "paseo.db"), { readOnly: true });
+  const database = openDatabase();
   try {
     const query = database.prepare("SELECT json_extract(record_json, '$.labels') AS labels FROM agents WHERE id = ?");
     const read = new Map<string, Labels | null>();

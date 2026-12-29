@@ -22,9 +22,10 @@ test.after(() => rm(HOME, { recursive: true, force: true }));
 
 function context(cwd: string) {
   return {
-    agent: { id: "agent-7", workspaceId: "w", parentAgentId: null, provider: "claude", cwd, title: null },
+    agent: { id: "agent-7", workspaceId: "w", parentAgentId: null, provider: "claude", cwd, title: null, background: false, metadata: {} },
     paseo: {} as AgentToolContext["paseo"],
     signal: new AbortController().signal,
+    notifications: {} as AgentToolContext["notifications"],
   };
 }
 

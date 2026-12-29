@@ -7,18 +7,10 @@ import { parseArgs } from "node:util";
 import { isSettled, type Dashboard, type NextIds, type Ticket } from "../shared/dashboard.ts";
 import { DELIVERABLE_KINDS, TICKET_STATUSES, type FileLink, type ProgressEvent } from "../shared/events.ts";
 import { QUESTION_MODE_RULES, type QuestionMode } from "../shared/question-modes.ts";
-import {
-  appendProgress,
-  clearFinished,
-  InvalidEvent,
-  readProgress,
-  readRun,
-  type ClearedTickets,
-  type EventDraft,
-} from "./progress-file.ts";
+import { appendProgress, clearFinished, InvalidEvent, readProgress, readRun, type ClearedTickets, type EventDraft } from "./progress-file.ts";
 import { outside, progressRoot } from "./paths.ts";
 import { installLauncher } from "./launcher.ts";
-import { clearRemovedWorktrees, findStore, historyFolder, saveRunCopy } from "./store.ts";
+import { clearRemovedWorktrees, findStore, historyFolder, saveRunCopy, rememberRoot } from "./store.ts";
 import { readQuestionMode } from "./question-mode.ts";
 import { dashboardText } from "../shared/show.ts";
 import { dashboardPart } from "../shared/part.ts";
@@ -644,6 +636,7 @@ export async function runCli(argv: string[], options: CliOptions): Promise<numbe
     // clearing doesn't fail the command; the next one tries again.
     let notCleared = "";
     try {
+      await rememberRoot(store.directory, root);
       if ((await historyFolder(root)) === null) await clearFinished(store.directory, now());
       await clearRemovedWorktrees(now());
     } catch (error) {

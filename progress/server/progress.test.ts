@@ -42,7 +42,7 @@ import {
   isFolder,
   opensOnHost,
 } from "../shared/attachments.ts";
-import { findStore, outsideDirectory, runFileName } from "./store.ts";
+import { findStore, listBoards, outsideDirectory, runFileName } from "./store.ts";
 import { mirrorQuestionMode, questionModePath, readQuestionMode, writeQuestionMode } from "./question-mode.ts";
 import type { QuestionMode } from "../shared/question-modes.ts";
 import { ticketStory } from "../shared/ticket-story.ts";
@@ -295,6 +295,17 @@ test("opening the panel is remembered in the worktree", async (t) => {
   assert.equal((await w.dashboard()).panelOpened, true, "a new run doesn't bring the pill back");
 });
 
+test("every worktree with progress is listed, a removed one is not", async (t) => {
+  const kept = await worktree(t);
+  const removed = await worktree(t);
+  await kept.run("start", "Kept");
+  await removed.run("start", "Removed");
+  await rm(removed.directory, { recursive: true });
+  const roots = (await listBoards()).map(({ root }) => root);
+  assert.ok(roots.includes(await realpath(kept.directory)));
+  assert.ok(!roots.includes(removed.directory));
+});
+
 test("a worktree without a progress file reads as not configured", async (t) => {
   const w = await worktree(t);
   const result = await w.dashboard();
@@ -490,7 +501,7 @@ test("a workspace below the worktree root reads the root's progress and attachme
   assert.equal(await run("start", "From the app"), 0);
   assert.equal(await run("deliverable", "add", "Review", "../../reports/review.md"), 0);
   assert.equal(await run("question", "ask", "Pick", "Which?", "--option", "A=One", "--option", "B=Two", "--recommend", "A"), 0);
-  const context = { paseo: {} as PluginHandlerContext["paseo"] };
+  const context = { paseo: {} } as PluginHandlerContext;
   const input = { workspaceId: "ws-1", workspaceDirectory: workspace };
 
   const result = await handleGetDashboard(input, context);
@@ -511,7 +522,7 @@ test("the handler reads the requested workspace directory without calling Paseo"
       throw new Error("must not call paseo");
     },
   });
-  const result = await handleGetDashboard({ workspaceId: "ws-1", workspaceDirectory: w.directory }, { paseo });
+  const result = await handleGetDashboard({ workspaceId: "ws-1", workspaceDirectory: w.directory }, { paseo } as PluginHandlerContext);
   assert.ok("dashboard" in result);
   assert.equal(result.dashboard.run?.title, "Run");
 });
@@ -519,7 +530,7 @@ test("the handler reads the requested workspace directory without calling Paseo"
 test("a poll with the current version gets a short unchanged reply until the file changes", async (t) => {
   const w = await worktree(t);
   await w.run("start", "Run");
-  const context = { paseo: {} as PluginHandlerContext["paseo"] };
+  const context = { paseo: {} } as PluginHandlerContext;
   const input = { workspaceId: "ws-1", workspaceDirectory: w.directory };
   const first = await handleGetDashboard(input, context);
   assert.ok("dashboard" in first);
@@ -533,7 +544,7 @@ test("a poll with the current version gets a short unchanged reply until the fil
 
 test("the pill check returns only counts and run state", async (t) => {
   const w = await worktree(t);
-  const context = { paseo: {} as PluginHandlerContext["paseo"] };
+  const context = { paseo: {} } as PluginHandlerContext;
   const input = { workspaceId: "ws-1", workspaceDirectory: w.directory };
   assert.deepEqual(await handleGetAttention(input, context), { configured: false, questions: 0, stuck: 0, run: "closed", panelOpened: false });
   await w.run("start", "Run");
@@ -618,7 +629,7 @@ test("rewriting or deleting the file invalidates the reduced dashboard", async (
 test("opening the panel changes the response version without rebuilding the dashboard", async (t) => {
   const w = await worktree(t);
   await w.run("start", "Run");
-  const context = { paseo: {} as PluginHandlerContext["paseo"] };
+  const context = { paseo: {} } as PluginHandlerContext;
   const input = { workspaceId: "ws-1", workspaceDirectory: w.directory };
   const first = await handleGetDashboard(input, context);
   assert.ok("dashboard" in first);
@@ -2194,7 +2205,7 @@ async function newRepo(t: TestContext) {
   };
 }
 
-const context = { paseo: {} as PluginHandlerContext["paseo"] };
+const context = { paseo: {} } as PluginHandlerContext;
 const OLD_GITIGNORE =
   "# Added by the progress plugin for Paseo so its files stay out of git.\nprogress.jsonl\nprogress.jsonl.lock/\nprogress-panel-opened\n.gitignore\n";
 const startLine = (title: string) => `${JSON.stringify({ v: 1, ts: "2026-09-01T10:00:00.000Z", type: "run.start", title })}\n`;
