@@ -350,7 +350,7 @@ export function reduceProgress(
           question.answer = {
             choice: event.choice,
             ...(event.words === undefined ? {} : { words: event.words }),
-            ...(event.changedCourse === undefined ? {} : { changedCourse: event.changedCourse }),
+changedCourse: event.changedCourse
             ...(event.answerId === undefined ? {} : { answerId: event.answerId }),
             ...(event.recipients === undefined ? {} : { recipients: event.recipients }),
             at: event.ts,
