@@ -294,15 +294,14 @@ test("opening the panel is remembered in the worktree", async (t) => {
   assert.equal((await w.dashboard()).panelOpened, true, "a new run doesn't bring the pill back");
 });
 
-test("every worktree with progress is listed, a removed one is not", async (t) => {
+test("every worktree with progress is listed, a removed one as such", async (t) => {
   const kept = await worktree(t);
   const removed = await worktree(t);
   await kept.run("start", "Kept");
   await removed.run("start", "Removed");
   await rm(removed.directory, { recursive: true });
-  const roots = (await listBoards()).map(({ root }) => root);
-  assert.ok(roots.includes(await realpath(kept.directory)));
-  assert.ok(!roots.includes(removed.directory));
+  const boards = new Map((await listBoards()).map((board) => [board.directory, board.removed]));
+  assert.deepEqual([boards.get(kept.store), boards.get(removed.store)], [false, true]);
 });
 
 test("a worktree without a progress file reads as not configured", async (t) => {
@@ -959,7 +958,7 @@ test("questions carry the agent's recommendation and wait for the answer, then a
     "Ticket 01 design review",
   );
   assert.deepEqual(ask, { code: 0, text: `Asked Q1 (Row spacing). You recommend A. Mode: Work around. ${HOLD_RULE}` });
-  await w.run("question", "ask", "PDF check", "Do the PDFs match the page?", "--recommend", "Looks right");
+  await w.run("question", "ask", "--new", "PDF check", "Do the PDFs match the page?", "--recommend", "Looks right");
   let { dashboard } = await w.dashboard();
   assert.equal(headlineText(dashboard), "2 of 4 tickets done, 2 questions waiting for you");
   assert.deepEqual(
@@ -1049,7 +1048,7 @@ test("in Stop mode the agent asks what it has, then stops all work until an answ
   const ask = await w.run("question", "ask", "Spacing", "Even it out?", "--option", "A=Yes", "--option", "B=No", "--recommend", "A");
   assert.equal(ask.text, `Asked Q1 (Spacing). You recommend A. Mode: Stop. ${STOP_RULE}`);
   assert.deepEqual([(await lastEvent(w)).mode, (await lastEvent(w)).big], ["stop", undefined]);
-  const big = await w.run("question", "ask", "Push", "Push it?", "--recommend", "Yes", "--big", "pushes to GitHub");
+  const big = await w.run("question", "ask", "--new", "Push", "Push it?", "--recommend", "Yes", "--big", "pushes to GitHub");
   assert.equal(big.text, `Asked Q2 (Push). You recommend Yes. Mode: Stop. ${STOP_RULE}`, "--big changes nothing");
   assert.equal((await lastEvent(w)).big, "pushes to GitHub", "--big is still recorded");
   const { dashboard } = await w.dashboard();
@@ -1077,7 +1076,7 @@ test("with no question mode set, the agent works around questions", async (t) =>
   );
   assert.equal((await lastEvent(w)).mode, "work-around");
   assert.equal(
-    (await w.run("question", "ask", "Push", "Push it?", "--recommend", "Yes", "--big", "pushes to GitHub")).text,
+    (await w.run("question", "ask", "--new", "Push", "Push it?", "--recommend", "Yes", "--big", "pushes to GitHub")).text,
     `Asked Q2 (Push). You recommend Yes. Mode: Work around. ${HOLD_RULE}`,
     "--big changes nothing",
   );
@@ -1105,7 +1104,7 @@ test("in Keep building mode the agent builds its recommendation, and changes cou
     "Asked Q1 (Row spacing). You recommend A. Mode: Keep building. Build A now and keep working. If the user picks another option, undo the work built on A and build their choice first. If the rest of the work is done while it's still open, leave it open; don't withdraw it.",
   );
   assert.equal((await lastEvent(w)).mode, "keep-building");
-  await w.run("question", "ask", "Theme", "Dark by default?", "--option", "A=Yes", "--option", "B=No", "--recommend", "B");
+  await w.run("question", "ask", "--new", "Theme", "Dark by default?", "--option", "A=Yes", "--option", "B=No", "--recommend", "B");
   const { dashboard } = await w.dashboard();
   assert.deepEqual(
     dashboard.questions.open.map((question) => question.state),
@@ -1136,7 +1135,7 @@ test("in Keep building mode the agent builds its recommendation, and changes cou
 test("an open question's recommendation can change, and the answer is compared with the new one", async (t) => {
   const w = await screenshotRun(t);
   await w.run("question", "ask", "Spacing", "Even it out?", "--option", "A=Yes", "--option", "B=No", "--recommend", "B");
-  await w.run("question", "ask", "Check", "Do the PDFs match?", "--recommend", "Yes");
+  await w.run("question", "ask", "--new", "Check", "Do the PDFs match?", "--recommend", "Yes");
   assert.equal(
     (await w.run("question", "update", "Q1", "--recommend", "a", "--background", "On a closer look, the gap is uneven.")).text,
     `Q1 now recommends A (was B). Mode: Work around. ${HOLD_RULE}`,
@@ -1197,7 +1196,7 @@ test("in Keep building mode a big question holds like Work around, and says why"
   const question = (await w.dashboard()).dashboard.questions.open[0];
   assert.deepEqual([question.state, question.big], ["waiting", "publishes to npm"]);
   assert.ok((await runShow(w, 0)).text.includes("Publish to npm? You recommended Yes, waiting for the answer. Big: publishes to npm"));
-  assert.match((await w.run("question", "ask", "Other", "Other?", "--recommend", "Yes", "--big", " ")).text, /Missing --big reason/);
+  assert.match((await w.run("question", "ask", "--new", "Other", "Other?", "--recommend", "Yes", "--big", " ")).text, /Missing --big reason/);
   assert.equal((await w.run("question", "answer", "Q1", "No")).text, "Answered Q1: No (not your recommendation, Yes). Build it now.");
   assert.equal((await lastEvent(w)).changedCourse, undefined);
 });
@@ -1305,14 +1304,17 @@ test("question references are never reused and bad questions are refused", async
   const w = await screenshotRun(t);
   await w.run("question", "ask", "One", "First?", "--recommend", "Yes");
   assert.equal((await w.run("question", "remove", "Q1")).text, "Removed Q1 (One)");
-  assert.match((await w.run("question", "ask", "Two", "Second?", "--recommend", "Yes")).text, /^Asked Q2/);
+  assert.match((await w.run("question", "ask", "--new", "Two", "Second?", "--recommend", "Yes")).text, /^Asked Q2/);
   await w.run("start", "Next run");
-  assert.match((await w.run("question", "ask", "Three", "Third?", "--recommend", "Yes")).text, /^Asked Q3/, "references stay unique across runs");
+  assert.match((await w.run("question", "ask", "--new", "Three", "Third?", "--recommend", "Yes")).text, /^Asked Q3/, "references stay unique across runs");
   const cases: Array<[string[], RegExp]> = [
-    [["question", "ask", "T", "Q?", "--option", "A=One", "--option", "B=Two", "--recommend", "C"], /--recommend must be one of the option letters: A, B/],
-    [["question", "ask", "T", "Q?"], /Missing --recommend \(the option you would pick\)/],
-    [["question", "ask", "T", "Q?", "--option", "A=One", "--option", "a=Again", "--recommend", "A"], /Option A is given twice/],
-    [["question", "ask", "T", "Q?", "--option", "One", "--recommend", "A"], /--option must look like/],
+    [
+      ["question", "ask", "--new", "T", "Q?", "--option", "A=One", "--option", "B=Two", "--recommend", "C"],
+      /--recommend must be one of the option letters: A, B/,
+    ],
+    [["question", "ask", "--new", "T", "Q?"], /Missing --recommend \(the option you would pick\)/],
+    [["question", "ask", "--new", "T", "Q?", "--option", "A=One", "--option", "a=Again", "--recommend", "A"], /Option A is given twice/],
+    [["question", "ask", "--new", "T", "Q?", "--option", "One", "--recommend", "A"], /--option must look like/],
     [["question", "answer", "Q9", "A"], /No question Q9 in this run/],
     [["question", "remove", "Q1"], /No question Q1/],
   ];
@@ -1321,7 +1323,7 @@ test("question references are never reused and bad questions are refused", async
     assert.equal(result.code, 1, argv.join(" "));
     assert.match(result.text, message);
   }
-  await w.run("question", "ask", "Four", "Pick?", "--option", "A=One", "--option", "B=Two", "--recommend", "A");
+  await w.run("question", "ask", "--new", "Four", "Pick?", "--option", "A=One", "--option", "B=Two", "--recommend", "A");
   assert.match((await w.run("question", "answer", "Q4", "C")).text, /Q4 has options A, B, not C/);
 });
 
@@ -1424,7 +1426,7 @@ test("bad lines are skipped and named while the rest of the dashboard renders", 
   );
 });
 
-test("a new run shows a fresh dashboard while the old history stays in the file", async (t) => {
+test("a new run shows a fresh dashboard while the old history stays beside the file", async (t) => {
   const w = await screenshotRun(t);
   await w.run("question", "ask", "Old", "Old question?", "--recommend", "Yes");
   w.at(30);
@@ -1433,8 +1435,8 @@ test("a new run shows a fresh dashboard while the old history stays in the file"
   assert.equal(dashboard.run?.title, "Second run");
   assert.deepEqual([dashboard.tickets, dashboard.questions.open, dashboard.stuck], [[], [], []]);
   assert.match((await w.run("ticket", "add", "Fresh", "--estimate", "5")).text, /^Added T01/, "ticket ids restart per run");
-  const history = await readFile(join(w.store, "progress.jsonl"), "utf8");
-  assert.match(history, /"title":"Loan Options"/);
+  const [earlier] = (await readdir(w.store)).filter((name) => name.startsWith("earlier-"));
+  assert.match(await readFile(join(w.store, earlier), "utf8"), /"title":"Loan Options"/);
 });
 
 test("concurrent writers never share an id or produce a broken line", async (t) => {
@@ -2692,23 +2694,6 @@ test("nothing is cleared from one agent's own run, a settled run, or a repo that
     await w.runAs("two", "ticker", "set", "Later");
     assert.deepEqual(ids((await w.dashboard()).dashboard.tickets), before);
   }
-});
-
-test("an earlier shared run keeps only its unfinished tickets, and the rest stay in its cleared file", async (t) => {
-  const w = await sharedRun(t);
-  await w.runAs("two", "question", "answer", "Q1", "Blue");
-  await w.runAs("two", "ticket", "update", "T02", "--status", "done");
-  w.at(13);
-  await w.runAs("one", "start", "Next run");
-  const text = await readFile(join(w.store, "progress.jsonl"), "utf8");
-  assert.ok(!text.includes("Ticket 0"));
-  const [first, ...others] = (await readdir(w.store)).filter((name) => name.startsWith("cleared-"));
-  const cleared = await readFile(join(w.store, first), "utf8");
-  assert.deepEqual(
-    [1, 2, 3, 4].map((ticket) => cleared.includes(`Ticket 0${ticket}`)),
-    [true, true, true, true],
-  );
-  assert.deepEqual(others, []);
 });
 
 test("the board of a removed Paseo worktree moves aside, and every other board stays", async (t) => {

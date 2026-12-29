@@ -91,17 +91,30 @@ export function readAgents(ids: Iterable<string>, recorded = NOTHING_RECORDED): 
 // The lines to add for these agents and those above them, when a run doesn't
 // have them yet. None when Paseo's record can't be read, which fails no command:
 // the next one tries again.
-export function agentRecords(ids: Iterable<string | undefined>, inRun: Recorded, recorded: Recorded) {
+export function agentRecords(ids: Iterable<string | undefined>, inRun: Recorded, recorded: () => Recorded) {
   const missing = [...new Set(ids)].filter((id): id is string => id !== undefined && !inRun.has(id));
   if (!missing.length) return [];
   try {
-    return [...readAgents(missing, recorded).values()].flatMap(({ id, parentId, role, title }) =>
+    return [...readAgents(missing, recorded()).values()].flatMap(({ id, parentId, role, title }) =>
       inRun.has(id)
         ? []
         : [{ type: "agent.record" as const, id, parent: parentId ?? undefined, role: role?.trim() || undefined, title: title?.trim() || undefined }],
     );
   } catch {
     return [];
+  }
+}
+
+// The worktrees Paseo made, removed ones too, each with the checkout it came from.
+export function paseoWorktrees(): Array<{ root: string; main: string }> {
+  const database = openDatabase();
+  try {
+    const sql = `SELECT json_group_array(json_object('root', json_extract(record_json, '$.worktreeRoot'), 'main', json_extract(record_json, '$.mainRepoRoot'))) AS list
+      FROM workspaces WHERE json_extract(record_json, '$.kind') = ?`;
+    const list = JSON.parse(database.prepare(sql).get("worktree")?.list ?? "[]") as Array<{ root: string | null; main: string | null }>;
+    return list.filter((entry): entry is { root: string; main: string } => Boolean(entry.root && entry.main));
+  } finally {
+    database.close();
   }
 }
 

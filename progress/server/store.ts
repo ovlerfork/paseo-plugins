@@ -6,8 +6,9 @@ import { createHash } from "node:crypto";
 import { existsSync, readFileSync, realpathSync } from "node:fs";
 import { readdir, readFile, realpath, stat } from "node:fs/promises";
 import { homedir } from "node:os";
-import { basename, join, normalize, resolve } from "node:path";
+import { basename, join, normalize, resolve, sep } from "node:path";
 import { latestRun, parseProgress } from "../shared/dashboard.ts";
+import { hasQuestionsLeft } from "./progress-file.ts";
 import { hasGitEntry, inGitFolder, outside } from "./paths.ts";
 import { makeFoldersIn, moveIn, runProgram, writeFileIn } from "./system.ts";
 
@@ -80,12 +81,24 @@ function readIfThere(file: string): string {
   }
 }
 
-// Every worktree with progress on this computer. Those that were removed since are left out.
-export async function listBoards(home = homedir()): Promise<Array<{ root: string; directory: string }>> {
+export interface BoardFolder {
+  root: string;
+  directory: string;
+  // The worktree was removed. Its board is still here for the questions on it.
+  removed: boolean;
+}
+
+// Every worktree with progress on this computer.
+export async function listBoards(home = homedir()): Promise<BoardFolder[]> {
   const boards = await Promise.all(
-    (await foldersIn(stateRoot(home))).map((name) => join(stateRoot(home), name)).map(async (directory) => ({ root: await rootOf(directory), directory })),
+    (await foldersIn(stateRoot(home)))
+      .map((name) => join(stateRoot(home), name))
+      .map(async (directory) => {
+        const root = await rootOf(directory);
+        return { root, directory, removed: !existsSync(root) };
+      }),
   );
-  return boards.filter(({ root }) => root && existsSync(root));
+  return boards.filter(({ root }) => root);
 }
 
 // Kept once read: a folder's name has the hash of its worktree's path, so it never belongs to another.
@@ -99,31 +112,57 @@ async function rootOf(directory: string): Promise<string> {
 
 const REMOVED_FOLDER = "removed-worktrees";
 
+// The folder of every board, those moved aside included.
+export async function allFolders(home = homedir()): Promise<string[]> {
+  const removed = join(stateRoot(home), REMOVED_FOLDER);
+  return [
+    ...(await foldersIn(stateRoot(home))).filter((name) => name !== REMOVED_FOLDER).map((name) => join(stateRoot(home), name)),
+    ...(await foldersIn(removed)).map((name) => join(removed, name)),
+  ];
+}
+
 // The folders of every worktree of the same repository, those removed since included.
 export async function projectFolders(root: string, home = homedir()): Promise<string[]> {
   const repository = repositoryOf(await realpath(root));
-  const removed = join(stateRoot(home), REMOVED_FOLDER);
-  const own = (await listBoards(home)).filter((board) => repositoryOf(board.root) === repository).map((board) => board.directory);
-  const gone = await Promise.all(
-    (await foldersIn(removed)).map(async (name) => {
-      const directory = join(removed, name);
-      return (await readFile(join(directory, REPOSITORY_NAME), "utf8").catch(() => "")) === repository ? [directory] : [];
+  const folders = await Promise.all(
+    (await allFolders(home)).map(async (directory) => {
+      const own = await rootOf(directory);
+      const its = existsSync(own) ? repositoryOf(own) : await readFile(join(directory, REPOSITORY_NAME), "utf8").catch(() => "");
+      return its === repository ? [directory] : [];
     }),
   );
-  return [...own, ...gone.flat()];
+  return folders.flat();
+}
+
+// Boards from before the folder said which worktree and repository it is for.
+// The folder's name has the hash of the worktree's path, so for a removed one
+// the list of the worktrees Paseo made tells.
+export async function rememberWorktrees(made: () => Array<{ root: string; main: string }>, home = homedir()): Promise<void> {
+  let byName: Map<string, { root: string; main: string }> | undefined;
+  for (const directory of await allFolders(home)) {
+    const root = await rootOf(directory);
+    if (root && readIfThere(join(directory, REPOSITORY_NAME))) continue;
+    if (existsSync(root)) {
+      await remember(directory, REPOSITORY_NAME, repositoryOf(root));
+      continue;
+    }
+    byName ??= new Map(made().map((worktree) => [folderName(worktree.root), worktree]));
+    const worktree = byName.get(/^.*?-[0-9a-f]{8}(?=$|-\d{4}-)/.exec(basename(directory))?.[0] ?? "");
+    if (!worktree) continue;
+    await remember(directory, ROOT_NAME, worktree.root);
+    await remember(directory, REPOSITORY_NAME, repositoryOf(worktree.main));
+  }
 }
 
 // Moves the folders of worktrees that Paseo made and has since removed into
-// one folder beside the others. Paseo keeps worktrees at
-// ~/.paseo/worktrees/<project>/<name>, and a folder's hash tells which project
-// its name belongs to. Any other folder stays.
+// one folder beside the others, once nobody waits for a question on them.
+// Paseo keeps worktrees at ~/.paseo/worktrees/<project>/<name>. The folder of
+// any other checkout stays.
 export async function clearRemovedWorktrees(now: Date, home = homedir()): Promise<void> {
-  const worktrees = join(home, ".paseo", "worktrees");
-  const projects = await foldersIn(worktrees);
-  for (const name of await foldersIn(stateRoot(home))) {
-    const roots = projects.map((project) => join(worktrees, project, name.replace(/-[0-9a-f]{8}$/, "")));
-    const root = roots.find((candidate) => folderName(candidate) === name);
-    if (!root || existsSync(root)) continue;
+  const worktrees = join(home, ".paseo", "worktrees") + sep;
+  for (const { root, directory, removed } of await listBoards(home)) {
+    if (!removed || !root.startsWith(worktrees) || (await hasQuestionsLeft(directory))) continue;
+    const name = basename(directory);
     // Dated: a later worktree can have the same path.
     await moveIn(stateRoot(home), name, join(REMOVED_FOLDER, `${name}-${now.toISOString().replace(/[:.]/g, "-")}`)).catch((error: NodeJS.ErrnoException) => {
       // Another command moved it first.

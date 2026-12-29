@@ -10,13 +10,13 @@ import { afterAnswer, answerInWords, choiceOf, isAsRecommended, recipientsOf, un
 import type { Addressee } from "../shared/rpc.ts";
 import { readAgents, type AgentRecord, type Recorded } from "./agents.ts";
 import { onBoardChange } from "./board-changes.ts";
-import { findRoot } from "./paths.ts";
-import { appendProgress, readQuestions, readRecorded } from "./progress-file.ts";
+import { boardRoot } from "./paths.ts";
+import { appendProgress, readAllQuestions, readQuestions, readRecorded } from "./progress-file.ts";
 import { findStore, listBoards, saveRunCopy } from "./store.ts";
 
 type Paseo = PluginHandlerContext["paseo"];
 // `directory` is any folder of the worktree the question was asked in, which
-// need not be the workspace that is open.
+// need not be the workspace that is open and may be removed by now.
 type QuestionInput = { directory: string; id: string };
 
 // The agent that gets what is meant for `recipient`: itself while it is open.
@@ -202,14 +202,17 @@ function addressees(question: Question, recorded: Recorded): Addressee[] {
 }
 
 export async function handleGetAddressees(input: QuestionInput): Promise<Addressee[]> {
-  const { directory } = findStore(findRoot(input.directory));
-  return addressees(named(await readQuestions(directory), input.id), await readRecorded(directory));
+  const { directory } = findStore(boardRoot(input.directory));
+  const questions = await readQuestions(directory);
+  // A notification can open one from an earlier run.
+  const known = questions.some(({ id }) => id === input.id) ? questions : await readAllQuestions(directory);
+  return addressees(named(known, input.id), await readRecorded(directory));
 }
 
 // `text` is what the user sent. With the letter of an option they pressed, it
 // is that option, or what they made of it.
 export async function handleAnswerQuestion(input: QuestionInput & { choice?: string; text: string }, { paseo }: { paseo: Paseo }): Promise<Addressee[]> {
-  const root = findRoot(input.directory);
+  const root = boardRoot(input.directory);
   const { directory } = findStore(root);
   const recorded = await readRecorded(directory);
   await appendProgress(
@@ -241,6 +244,6 @@ export async function handleAnswerQuestion(input: QuestionInput & { choice?: str
 }
 
 export async function handleSendAnswerAgain(input: QuestionInput, { paseo }: { paseo: Paseo }): Promise<Addressee[]> {
-  await deliver(paseo, findStore(findRoot(input.directory)).directory, (question) => question.id === input.id);
+  await deliver(paseo, findStore(boardRoot(input.directory)).directory, (question) => question.id === input.id);
   return handleGetAddressees(input);
 }

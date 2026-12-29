@@ -8,7 +8,8 @@ import { listBoards } from "./store.ts";
 type RecordedBoard = Board & { recorded: Recorded };
 
 interface AllBoards {
-  boards: Array<RecordedBoard & { directory: string }>;
+  // Those of removed worktrees too: a question on them can still be open.
+  boards: Array<RecordedBoard & { directory: string; removed: boolean }>;
   agents: Map<string, AgentRecord>;
 }
 
@@ -25,9 +26,10 @@ export function readBoards(): Promise<AllBoards> {
 
 async function readAll(): Promise<AllBoards> {
   const boards = await Promise.all(
-    (await listBoards()).map(async ({ root, directory }) => ({
+    (await listBoards()).map(async ({ root, directory, removed }) => ({
       root,
       directory,
+      removed,
       dashboard: (await readProgress(directory)).dashboard,
       events: await readRun(directory),
       recorded: await readRecorded(directory),
@@ -38,13 +40,13 @@ async function readAll(): Promise<AllBoards> {
 
 export async function readLevels(root: string, workspaceId: string, own: { directory: string; dashboard: Dashboard }): Promise<Levels> {
   const { boards, agents } = await readBoards();
-  const others = boards.filter(({ directory }) => directory !== own.directory);
+  const others = boards.filter(({ directory, removed }) => directory !== own.directory && !removed);
   const shown: RecordedBoard[] = [
     { root, dashboard: own.dashboard, events: await readRun(own.directory), recorded: await readRecorded(own.directory) },
     ...others,
   ];
   // A board whose folder doesn't say which worktree it is for isn't listed.
-  const known = others.length < boards.length ? agents : agentsOn(shown);
+  const known = boards.some(({ directory }) => directory === own.directory) ? agents : agentsOn(shown);
   return known.size ? placeTickets(root, workspaceId, shown, known) : NO_LEVELS;
 }
 

@@ -1,4 +1,4 @@
-// The questions of every worktree in one list, and the notification for each new one.
+// The questions of every worktree, removed ones too, in one list, and the notification for each new one.
 import { readFile } from "node:fs/promises";
 import { join } from "node:path";
 import type { PluginNotifications } from "@getpaseo/plugin/server";
@@ -10,7 +10,6 @@ import { followBoards } from "./board-changes.ts";
 import { readBoards } from "./levels.ts";
 import { readAllQuestions } from "./progress-file.ts";
 import { receiverOf } from "./questions.ts";
-import { findStore } from "./store.ts";
 import { writeFileIn } from "./system.ts";
 
 const place = ({ question }: InboxQuestion) => (question.state === "building" ? 1 : 0);
@@ -26,7 +25,7 @@ export async function readInbox(named: { board?: string; id?: string } = {}): Pr
   });
   if (named.id && !list.some(({ board, question }) => board === named.board && question.id === named.id)) {
     const board = boards.find(({ root }) => root === named.board);
-    const question = board && (await readAllQuestions(findStore(board.root).directory)).find(({ id }) => id === named.id);
+    const question = board && (await readAllQuestions(board.directory)).find(({ id }) => id === named.id);
     if (question) list.push(entryOf(board, question, agents));
   }
   return list.toSorted((a, b) => place(a) - place(b) || Date.parse(a.question.askedAt) - Date.parse(b.question.askedAt));

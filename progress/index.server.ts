@@ -9,6 +9,7 @@ import { handleInstallSkill, handleReadSkill, handleSkillStatus, repairSkill } f
 import { stateRoot } from "./server/store";
 import { makeFolder } from "./server/system";
 import { attachProgressTools, handleToolsStatus } from "./server/tool";
+import { bringUpToDate } from "./server/upkeep";
 import { handleDismissWhatsNew, handleGetWhatsNew } from "./server/whats-new";
 import {
   canOpenOnHost,
@@ -65,6 +66,7 @@ export default async function contribute(server: PluginServerContext) {
   server.registerSettings(displaySettings);
   const mirror = mirrorQuestionMode(server.registerSettings(questionSettings));
   await makeFolder(stateRoot());
+  void bringUpToDate();
   const stopSending = startSendingAnswers(server.paseo);
   const stopNotifying = await startNotifying(server.notifications, server.dataDir);
   // Not awaited: the agent opens only once this returns.

@@ -1,7 +1,7 @@
 // Which lines leave the progress file when finished and removed tickets are
 // cleared from a run several agents share, and how a cleared ticket's lines go
 // back in. progress-file.ts does the reading and writing.
-import { isSettled, reduceProgress, type ParsedLine } from "../shared/dashboard.ts";
+import { isSettled, latestRun, reduceProgress, type ParsedLine } from "../shared/dashboard.ts";
 import { EVENT_VERSION, type ProgressEvent } from "../shared/events.ts";
 import { unsent } from "../shared/questions.ts";
 
@@ -11,15 +11,6 @@ export const CLEARED_NAME = /^cleared-.+\.jsonl$/;
 export function clearedFileName(run: ProgressEvent[]): string {
   const [start] = run;
   return `cleared-${start?.type === "run.start" ? start.ts.replace(/[:.]/g, "-") : "before-first-run"}.jsonl`;
-}
-
-function splitRuns(events: ParsedLine[]): ParsedLine[][] {
-  const runs: ParsedLine[][] = [];
-  for (const entry of events) {
-    if (!runs.length || entry.event.type === "run.start") runs.push([]);
-    runs.at(-1)!.push(entry);
-  }
-  return runs;
 }
 
 // Every line about each ticket: its own, and those of the activity,
@@ -51,13 +42,20 @@ const REMOVAL = {
 
 const numberOf = (id: string) => Number(id.slice(1));
 
-function removalOf(event: ProgressEvent) {
+export function removalOf(event: ProgressEvent) {
   return { v: EVENT_VERSION, ts: event.ts, type: REMOVAL[event.type as keyof typeof REMOVAL], id: (event as { id: string }).id };
 }
 
 // The line that handed out the id before `next`.
 function lineBefore(next: string, type: keyof typeof REMOVAL, events: ParsedLine[]): ParsedLine | undefined {
   return events.findLast(({ event }) => event.type === type && numberOf(event.id) === numberOf(next) - 1);
+}
+
+export function newestQuestionLine(events: ParsedLine[]) {
+  let newest: { line: number; event: Extract<ProgressEvent, { type: "question.ask" }> } | undefined;
+  for (const { line, event } of events)
+    if (event.type === "question.ask" && !(newest && numberOf(event.id) < numberOf(newest.event.id))) newest = { line, event };
+  return newest;
 }
 
 // The line that handed out the newest id of each kind. New ids count up from
@@ -123,13 +121,13 @@ function hasNewDeliverable(own: ParsedLine[], deliverables: Set<string>): boolea
 // deliverable keeps it until it is updated again.
 function linesToClear(
   run: ParsedLine[],
-  { current, clearedBefore, newest, now }: { current: boolean; clearedBefore: boolean; newest: Map<number, ProgressEvent>; now: Date },
+  { clearedBefore, newest, now }: { clearedBefore: boolean; newest: Map<number, ProgressEvent>; now: Date },
 ): ParsedLine[] {
   const agents = new Set(run.flatMap(({ event }) => (event.type === "ticket.add" ? [event.by] : [])));
   if (agents.size < 2 && !clearedBefore) return [];
   const { dashboard } = reduceProgress({ events: run, issues: [] }, now);
   // With nothing left to do, the list on the panel is the record of the run.
-  if (current && (dashboard.run?.finished || dashboard.tickets.every(isSettled))) return [];
+  if (dashboard.run?.finished || dashboard.tickets.every(isSettled)) return [];
   const held = new Set([
     ...dashboard.questions.open.map((question) => question.ticketId),
     ...dashboard.questions.answered.flatMap((question) => (unsent(question).length ? [question.ticketId] : [])),
@@ -144,35 +142,28 @@ function linesToClear(
 export interface Clearing {
   // The progress file without the cleared lines.
   text: string;
-  // The cleared lines, by the file they go to.
-  cleared: Map<string, string>;
+  // The cleared lines, and the file they go to.
+  lines: string;
+  name: string;
 }
 
-// Null when nothing is ready to clear. `clearedFiles` are the names already there.
+// Null when nothing in the latest run is ready to clear. `clearedFiles` are the names already there.
 export function clearText(text: string, events: ParsedLine[], clearedFiles: string[], now: Date): Clearing | null {
   const lines = text.split("\n");
-  const runs = splitRuns(events);
-  const currentRun = runs.at(-1) ?? [];
-  const cleared = new Map<string, string>();
-  const gone = new Set<number>();
-  const newest = new Map(newestIdLines(events, currentRun, now).map((entry) => [entry.line, entry.event]));
-  for (const run of runs) {
-    const name = clearedFileName(run.map(({ event }) => event));
-    const leaving = linesToClear(run, { current: run === currentRun, clearedBefore: clearedFiles.includes(name), newest, now });
-    if (!leaving.length) continue;
-    for (const { line } of leaving) gone.add(line);
-    const held = heldIdLines(run);
-    const saved = run.filter(({ line }) => gone.has(line) && !held.has(line));
-    cleared.set(name, saved.map(({ line }) => `${lines[line - 1]}\n`).join(""));
-  }
+  const run = latestRun(events);
+  const name = clearedFileName(run.map(({ event }) => event));
+  const newest = new Map(newestIdLines(events, run, now).map((entry) => [entry.line, entry.event]));
+  const gone = new Set(linesToClear(run, { clearedBefore: clearedFiles.includes(name), newest, now }).map(({ line }) => line));
   if (!gone.size) return null;
+  const held = heldIdLines(run);
+  const saved = run.filter(({ line }) => gone.has(line) && !held.has(line));
   const kept = lines.flatMap((raw, index) => {
     const line = index + 1;
     if (!gone.has(line)) return [raw];
     const event = newest.get(line);
     return event ? [raw, JSON.stringify(removalOf(event))] : [];
   });
-  return { text: kept.join("\n"), cleared };
+  return { text: kept.join("\n"), lines: saved.map(({ line }) => `${lines[line - 1]}\n`).join(""), name };
 }
 
 // A cleared ticket's lines, as they were when it was last cleared.

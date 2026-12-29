@@ -1,9 +1,10 @@
 import assert from "node:assert/strict";
-import { mkdirSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, rmSync, writeFileSync } from "node:fs";
 import { basename, join } from "node:path";
 import test from "node:test";
 import { handleGetDashboard } from "./dashboard.ts";
-import { appendProgress, readProgress, readQuestions, readRun } from "./progress-file.ts";
+import { readInbox } from "./inbox.ts";
+import { appendProgress, readAllQuestions, readProgress, readQuestions, readRun } from "./progress-file.ts";
 import { handleAnswerQuestion, handleGetAddressees, handleSendAnswerAgain, sendWhatFailedTo, startSendingAnswers } from "./questions.ts";
 import { type Agents, ASK, run, setup, until } from "../../test-support/progress-boards.ts";
 import { clearRemovedWorktrees, findStore } from "./store.ts";
@@ -285,14 +286,13 @@ test("asking lists what the user answered in this project, removed worktrees and
   assert.deepEqual(await readQuestions(findStore(shop).directory), [], "a question that may be settled is not asked");
   const busyBoard = basename(findStore(busy).directory);
   const lines = text.split("\n");
-  assert.ok(
-    lines.some((line) => line.startsWith(`  ${doneBoard}`) && line.includes('/Q1 Colour: A, Blue "blue it is" (')),
-    text,
-  );
-  assert.ok(
-    lines.some((line) => line.startsWith(`  ${busyBoard}/Q1 Colour: B, Green (`)),
-    text,
-  );
+  for (const [board, answer] of [
+    [doneBoard, 'A, Blue "blue it is"'],
+    [busyBoard, "B, Green"],
+  ]) {
+    const at = lines.findIndex((line) => line.startsWith(`  ${board}`) && line.includes("/Q1 Colour ("));
+    assert.deepEqual(lines.slice(at + 1, at + 3), ["    Asked: Which colour?", `    Answer: ${answer}`], text);
+  }
   assert.ok(lines.includes(`  ${busyBoard}/Q2 Brush: Which colour?`), text);
   assert.equal((await run(shop, "two", ...ASK)).code, 0, "--new asks it");
 
@@ -301,4 +301,82 @@ test("asking lists what the user answered in this project, removed worktrees and
   assert.equal((await run(shop, "two", "question", "follow", "nowhere-00000000/Q2")).code, 1);
   assert.equal((await run(shop, "one", "question", "follow", `${busyBoard}/Q2`)).code, 1, "its asker gets the answer anyway");
   assert.deepEqual((await run(shop, undefined, "question", "waiting")).text.split("\n").toSorted(), ["one", "two"]);
+});
+
+test("an earlier run leaves the file, except the answer that has not arrived and what is recorded of its agent", async (t) => {
+  const agents: Agents = { session: {}, coordinator: { parent: "session" }, worker: { parent: "coordinator" } };
+  const { shop, save } = setup(t, agents);
+  const { directory } = findStore(shop);
+  await run(shop, "worker", "start", "First");
+  await run(shop, "worker", ...ASK.with(2, "Lamp"));
+  await run(shop, "worker", "question", "answer", "Q1", "A");
+  await run(shop, "worker", ...ASK);
+  const { paseo, sent, state } = fakePaseo();
+  state.refuse = () => "provider is down";
+  await handleAnswerQuestion({ directory: shop, id: "Q2", choice: "B", text: "Green" }, { paseo });
+
+  await run(shop, "session", "start", "Second");
+  assert.deepEqual(
+    (await readQuestions(directory)).map(({ id }) => id),
+    ["Q2"],
+  );
+  assert.equal((await run(shop, undefined, "question", "waiting")).text, "worker", "it still waits");
+  // Paseo takes the label off the worker with its parent's archiving.
+  agents.worker = { archived: true };
+  save();
+  state.refuse = undefined;
+  await handleSendAnswerAgain({ directory: shop, id: "Q2" }, { paseo });
+  assert.deepEqual(
+    sent.map(({ to }) => to),
+    ["coordinator"],
+  );
+
+  await run(shop, "session", "ticker", "set", "Painting");
+  assert.deepEqual(await readQuestions(directory), [], "it has arrived");
+  assert.match((await run(shop, "session", ...ASK)).text, /^Asked Q3 /, "the ids go on");
+  const all = await readAllQuestions(directory);
+  assert.deepEqual(
+    all.map(({ id, answer, deliveries }) => [id, answer?.choice, deliveries[0]?.state]),
+    [
+      ["Q1", "A", undefined],
+      ["Q2", "B", "sent"],
+      ["Q3", undefined, undefined],
+    ],
+  );
+  // The worker writes in a later run: its parent is only in the file beside this one now.
+  await run(shop, "session", "start", "Third");
+  await run(shop, "worker", "ticket", "add", "Paint", "--estimate", "5");
+  const record = (await readRun(directory)).find((event) => event.type === "agent.record" && event.id === "worker");
+  assert.equal(record?.type === "agent.record" && record.parent, "coordinator");
+});
+
+const inbox = async () => (await readInbox()).map(({ board, question }) => [board, question.id]);
+
+test("a question on a removed worktree stays in the inbox, is answered from there, and only then its board moves aside", async (t) => {
+  const { home, shop, trees } = setup(t, { asker: {}, other: {} }, ["task"]);
+  const [task] = trees;
+  await run(task, "asker", "start", "Task");
+  await run(task, "asker", ...ASK);
+  rmSync(task, { recursive: true });
+  // The worktree's way up leads into another repository now.
+  mkdirSync(join(home, ".git"));
+  await run(shop, "other", "start", "Shop");
+  const { directory } = findStore(task);
+  assert.deepEqual(await inbox(), [[task, "Q1"]]);
+  const reference = `${basename(directory)}/Q1`;
+  assert.match((await run(shop, "other", ...ASK.slice(0, -1))).text, new RegExp(`run "question follow <reference>"[^]*${reference}`));
+  assert.equal((await run(shop, "other", "question", "follow", reference)).text, `You follow ${reference} (Colour). Progress sends you the answer.`);
+  const { paseo, sent, state } = fakePaseo();
+  state.refuse = (to) => (to === "other" ? "provider is down" : undefined);
+  await handleAnswerQuestion({ directory: task, id: "Q1", choice: "A", text: "Blue" }, { paseo });
+  await run(shop, "other", "ticker", "set", "Waiting");
+  assert.deepEqual(await inbox(), [[task, "Q1"]], "one of its agents has no answer yet");
+  state.refuse = undefined;
+  const stop = startSendingAnswers(paseo);
+  t.after(stop);
+  await until(() => sent.length === 2);
+  await until(async () => (await inbox()).length === 0);
+  await run(shop, "other", "ticker", "set", "Painting");
+  assert.equal(existsSync(directory), false);
+  assert.match((await run(shop, "other", "question", "find", "colour")).text, /task-[^ ]*\/Q1 Colour \([^]*Answer: A, Blue/);
 });

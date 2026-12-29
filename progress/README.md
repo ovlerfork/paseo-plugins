@@ -88,7 +88,7 @@ Progress records the answer before it sends it. If it can't be delivered, the qu
 
 An answer you give in chat works too: the agent records it with `question answer`.
 
-Agents ask once. Before a question reaches you, `question ask` shows the agent what you have answered in the same project, in every worktree and earlier run, and the project's open questions. Only when none of them settles it does the agent ask, with `--new`. An agent with the same question runs `question follow <reference>` instead, and gets the answer as well. `paseo-progress question waiting` prints the ids of all agents that wait for an answer, for scripts.
+Agents ask once. Before a question reaches you, `question ask` looks through what you have answered in the same project, in every worktree and earlier run, removed worktrees included. It prints the answers closest to the question, how many others there are, and the project's open questions, the agent's own among them. The agent can search the other answers with `question find "<words>"`, which matches words and not meaning, so it is told to try other words and languages. Only when no answer settles it does the agent ask, with `--new`. An agent with the same question runs `question follow <reference>` instead, and gets the answer as well. `paseo-progress question waiting` prints the ids of all agents that wait for an answer, for scripts.
 
 ## Language
 
@@ -169,6 +169,7 @@ paseo-progress question ask "Row spacing" "Even out the card spacing?" \
   --option "B=Leave it | No change" \
   --recommend A --raised-by "Ticket 01 design review"                   # Asked Q1
 paseo-progress question answer Q1 A --words "Even it out."              # Only for an answer given in chat
+paseo-progress question find "card spacing"                           # Search what the user answered in this project
 paseo-progress question follow shop-1a2b3c4d/Q3                       # Get the answer to another agent's question
 paseo-progress deliverable add "Browser check screenshots" .scratch/shots/ --ticket T01
 paseo-progress activity add "Saved table matches the design now." --ticket T01
@@ -188,12 +189,12 @@ paseo-progress finish "Snapshots ship for all four tables"
 - An agent that another agent started reads only its part of a shared run. `show` prints the tickets of its coordinator, an agent labelled `role=coordinator`, and of every agent below that one, the coordinator included. With no coordinator, it prints the tickets of the agent your own session started and of those below it. A ticket belongs to the agents that added or updated it. So an agent with no coordinator doesn't see a ticket that was added for it until it updates that ticket. A script that starts agents can link the two at once, by recording a first update on the ticket with the new agent's id in `PASEO_AGENT_ID`. Stuck items, questions, deliverables, activity and the ticker are cut the same way, the counts are for what is shown, and one line says how many tickets are left out. `show --all`, or `all` in `progress_show`, prints everything. Your own sessions, a terminal and the panel show the whole run, and so does `show` for an agent whose parent Paseo doesn't list. Paseo takes the record of who started an agent off it when it archives the parent, so the run notes each writer's and owner's parent, role and chat title, and those of the agents above them. A saved run carries these lines too. Progress reads the agents from Paseo's `paseo.db`, which Paseo 0.23.0 added; without it `show` prints the whole run.
 - Subagents record their own progress. A Claude Code subagent can call the Progress tools too, and its updates carry its parent chat's agent id. Since Paseo 0.11, an agent waiting on background subagents shows as idle, so only the subagents' updates show the work is still going. The skill has the agent give each subagent its ticket id, and the subagent records its stages and a ticker line on the agent's dashboard.
 - Finished tickets leave a run that several agents share. Once more than one agent has added tickets and work remains, a ticket goes from the dashboard as soon as it is done or skipped, along with its activity, deliverables and answered questions. A ticket with an open question, an answer that still has to reach an agent, or a flagged blocker stays. One that gets a deliverable after it is finished stays, or comes back, so you can open the deliverable, until the ticket is updated again. Nothing is cleared from a run where one agent added every ticket, or in a repo that saves run history. An agent can still use a cleared ticket's id: a note or activity is recorded with it, and an unfinished status puts it back on the dashboard with its history. `paseo-progress ticket restore T03` brings back a finished one until it is updated again, and `ticket restore --all` brings back all of the run's.
-- `start` begins a fresh dashboard. Earlier runs stay in the file, without the finished tickets of runs that agents shared. Question references stay unique across runs.
+- `start` begins a fresh dashboard. Earlier runs move to a file beside the progress file. Question references stay unique across runs.
 - `finish "<outcome>"` closes the run once every ticket is done or skipped, no question is open, and nothing is flagged stuck; otherwise it says what is left. The run stays on the dashboard, marked Finished with its outcome, and takes no more updates, so the next agent in the worktree starts a new run instead of adding to it.
 
 ## The progress file
 
-The progress file, `progress.jsonl`, holds one JSON event per line, each with a version (`v`), a UTC timestamp (`ts`) from the real clock, and a `type`. Events written by a Paseo agent also carry its agent id (`by`). Commands append to it, so you can read or diff the history. Clearing finished tickets moves their lines, and those of removed tickets and notes, to `cleared-<when the run started>.jsonl` in the same folder. Progress never deletes these files. A half-written last line is ignored. Other bad lines are skipped and listed in a small notice in the panel while the rest still renders. A lock keeps two commands from writing at once or handing out the same id.
+The progress file, `progress.jsonl`, holds one JSON event per line, each with a version (`v`), a UTC timestamp (`ts`) from the real clock, and a `type`. Events written by a Paseo agent also carry its agent id (`by`). Commands append to it, so you can read or diff the history. Clearing finished tickets moves their lines, and those of removed tickets and notes, to `cleared-<when the run started>.jsonl` in the same folder. When a run starts, the lines of the runs before it move to `earlier-than-<when the run started>.jsonl`. What stays is an answer that has not reached its agent yet, and the newest question id. Progress never deletes these files. A half-written last line is ignored. Other bad lines are skipped and listed in a small notice in the panel while the rest still renders. A lock keeps two commands from writing at once or handing out the same id.
 
 ## Limitations
 
@@ -202,13 +203,21 @@ The progress file, `progress.jsonl`, holds one JSON event per line, each with a 
 - On Paseo 0.11 and later, an agent waiting on background subagents counts as idle. If those subagents record nothing, the dashboard shows "possibly stale" after 15 minutes while they're still working.
 - The command runs on the machine that hosts the Paseo daemon, and it needs Node.js 22.18 or later there.
 - Each worktree keeps its own dashboard. A panel adds the tickets of other worktrees only when agents started from it work on them, and only on the same Paseo host. **Questions** in the sidebar has the questions of every worktree on the host.
-- When Paseo removes a worktree it made under `~/.paseo/worktrees`, the next command in any worktree moves its progress folder to `~/.local/state/paseo-progress/removed-worktrees/`, with the date added to its name. Progress never deletes it; to use it again, move it back under its old name. The folder of any other checkout you delete stays where it is.
+- When Paseo removes a worktree it made under `~/.paseo/worktrees`, its open questions stay in **Questions**, and you can still answer them. Once none is open and every answer has reached its agent, the next command in any worktree moves its progress folder to `~/.local/state/paseo-progress/removed-worktrees/`, with the date added to its name. Progress never deletes it; to use it again, move it back under its old name. The folder of any other checkout you delete stays where it is.
 - Paseo can't open a panel without switching you to its workspace. So a new run shows a "Progress" pill, and you open the panel yourself.
 - Pills check busy worktrees every 5 seconds and quiet ones every 30. In a quiet worktree, a new question can take up to half a minute to show.
 - Previews cover images up to 10 MB, videos up to 200 MB and PDFs up to 100 MB (desktop and web apps only), the first 256 KB of a text file, and the first 500 items in a folder. The folder list leaves out hidden files. Audio files open in their default app, and other files copy their path. A video the app can't decode shows the player's error, and **Open** still works.
 - Stale warnings and overdue times use the daemon host's clock.
 
 ## Changelog
+
+### 1.19.0
+
+- [Improved] **Agents see the answers that matter for their question.** `question ask` used to print every answer you ever gave in the project. Now it prints the closest ones, and `question find` searches the rest.
+- [Improved] **Progress stays fast however much is recorded.** The progress file keeps only the current run. Earlier runs move to a file beside it, also on the boards you already have.
+- [Fixed] **Questions of a removed worktree stay in the list.** You can answer them, and the answer still reaches the agent.
+- [Fixed] **An agent no longer asks the same question twice.** When it asks again, it sees that its own question is still open.
+- [Fixed] **Older answers are found again.** Boards of worktrees that were removed before 1.15 count for their project again, if Paseo still has the worktree on record.
 
 ### 1.18.2
 

@@ -1,13 +1,23 @@
 // The command agents run to record progress. Each command appends one event
 // to the worktree's progress file and prints what it recorded.
-import { realpathSync, statSync } from "node:fs";
+import { existsSync, realpathSync, statSync } from "node:fs";
 import { relative, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { parseArgs } from "node:util";
 import { isSettled, type Dashboard, type NextIds } from "../shared/dashboard.ts";
 import { DELIVERABLE_KINDS, TICKET_STATUSES, type FileLink, type ProgressEvent } from "../shared/events.ts";
 import { QUESTION_MODE_RULES, type QuestionMode } from "../shared/question-modes.ts";
-import { appendProgress, clearFinished, InvalidEvent, readProgress, readRecorded, readRun, type ClearedTickets, type EventDraft } from "./progress-file.ts";
+import {
+  appendProgress,
+  clearFinished,
+  InvalidEvent,
+  moveEarlierRuns,
+  readProgress,
+  readRecorded,
+  readRun,
+  type ClearedTickets,
+  type EventDraft,
+} from "./progress-file.ts";
 import { outside, progressRoot } from "./paths.ts";
 import { installLauncher } from "./launcher.ts";
 import { clearRemovedWorktrees, findStore, historyFolder, saveRunCopy, rememberRoot } from "./store.ts";
@@ -15,7 +25,7 @@ import { readQuestionMode } from "./question-mode.ts";
 import { dashboardText } from "../shared/show.ts";
 import { dashboardPart } from "../shared/part.ts";
 import { agentRecords, partOf, recordedIn, type Recorded } from "./agents.ts";
-import { alreadyAnswered, askedBefore, boardOf, waitingAgents } from "./project-questions.ts";
+import { alreadyAnswered, askedBefore, boardOf, findAnswered, waitingAgents } from "./project-questions.ts";
 import { afterAnswer, choiceOf, isAsRecommended, recipientsOf } from "../shared/questions.ts";
 import { formatMinutes } from "../shared/format.ts";
 import { imageMimeType } from "../shared/attachments.ts";
@@ -36,7 +46,7 @@ interface State {
   dashboard: Dashboard;
   nextIds: NextIds;
   events: ProgressEvent[];
-  recorded: Recorded;
+  recorded(): Recorded;
   cleared: ClearedTickets;
 }
 
@@ -184,7 +194,7 @@ function clearTicker() {
 const commands: Record<string, Command> = {
   start: {
     usage: `start "<title>" [--subtitle <text>] [--item-label <word>]`,
-    summary: "Start a new run. Earlier runs stay in the file but leave the dashboard.",
+    summary: "Start a new run. Earlier runs leave the dashboard and stay in a file beside it.",
     options: { subtitle: { type: "string" }, "item-label": { type: "string" } },
     run({ positionals, values, mode }) {
       const title = required(positionals[0], "run title");
@@ -297,7 +307,7 @@ const commands: Record<string, Command> = {
   "question ask": {
     usage: `question ask "<short title>" "<question>" [--option "A=<label> | <consequence>" ...] --recommend <letter or word> [--big "<why, in a few plain words>"] [--background <text>] [--file <path or http(s) URL>[=<label>] ...] [--raised-by <text>] [--ticket <id>] [--new]`,
     summary:
-      "Ask the user a question. When the project has answered or open questions, it first prints them and asks nothing; if none of them settles yours, run it again with --new. Prints its reference (Q1, Q2, ...) and what to do until the answer, which depends on the question mode the user picks in Paseo's Settings: Stop (stop all work until an answer), Work around (build nothing the question affects, work on the rest), or Keep building (build your recommendation now, change course if the user picks another). --recommend is the option you would pick. Add --big with the reason when the question is big; it only changes what you do in Keep building, where a big question holds like Work around. A question is big when one of these holds, and only then: (1) building your recommendation before the answer would mean something leaves this computer: pushing, publishing, deploying, changing live data, sending messages, spending money; (2) the answer sets something people or programs outside this repo will rely on: a saved data format, a database schema, a public API, command or setting name, or removing or renaming something people already use; (3) most of the tickets or steps still ahead would be built on the answer. Every other question is small, large code changes included. When you can't name the test it meets, it's small. Name the test in the --big reason.",
+      "Ask the user a question. When the project has answered or open questions, it asks nothing at first and prints the answers closest to yours and what is open; if none of them settles yours, search the other answers with question find, then run it again with --new. Prints its reference (Q1, Q2, ...) and what to do until the answer, which depends on the question mode the user picks in Paseo's Settings: Stop (stop all work until an answer), Work around (build nothing the question affects, work on the rest), or Keep building (build your recommendation now, change course if the user picks another). --recommend is the option you would pick. Add --big with the reason when the question is big; it only changes what you do in Keep building, where a big question holds like Work around. A question is big when one of these holds, and only then: (1) building your recommendation before the answer would mean something leaves this computer: pushing, publishing, deploying, changing live data, sending messages, spending money; (2) the answer sets something people or programs outside this repo will rely on: a saved data format, a database schema, a public API, command or setting name, or removing or renaming something people already use; (3) most of the tickets or steps still ahead would be built on the answer. Every other question is small, large code changes included. When you can't name the test it meets, it's small. Name the test in the --big reason.",
     options: {
       option: { type: "string", multiple: true },
       recommend: { type: "string" },
@@ -551,6 +561,9 @@ function guessKind(target: string, isUrl: boolean, cwd: string): (typeof DELIVER
 
 const SHOW_SUMMARY =
   "Print the dashboard as text: what the user sees in the Progress panel. An agent that another agent started gets only its part: the tickets of its coordinator and the agents below that, or its own when it has no coordinator. --all prints everyone's.";
+const FIND_USAGE = `question find "<words>"`;
+const FIND_SUMMARY =
+  "Print the questions with these words that the user has answered in this project, in any worktree and run, with the user's words. The closest come first.";
 const WAITING_SUMMARY = "Print the ids of the agents that wait for an answer from the user, one per line, across every worktree on this computer. For scripts.";
 const INSTALL_SUMMARY =
   "Write the paseo-progress launcher (default ~/.local/bin/paseo-progress). It runs this command from whichever copy of the plugin Paseo is running.";
@@ -598,6 +611,8 @@ function help(): string {
     ...Object.values(commands).flatMap((command) => [`  ${command.usage}`, `      ${command.summary}`]),
     `  show [--all]`,
     `      ${SHOW_SUMMARY}`,
+    `  ${FIND_USAGE}`,
+    `      ${FIND_SUMMARY}`,
     `  question waiting`,
     `      ${WAITING_SUMMARY}`,
     `  install-launcher [path]`,
@@ -630,6 +645,13 @@ export async function runCli(argv: string[], options: CliOptions): Promise<numbe
     out(argv.length > 2 ? `Usage: ${USAGE_NAME} question waiting\n\n${WAITING_SUMMARY}` : (await waitingAgents()).join("\n"));
     return 0;
   }
+  if (first === "question" && second === "find") {
+    const words = argv.slice(2).filter((word) => word !== "--");
+    const asksHow = !words.join("").trim() || words.includes("--help") || words.includes("-h");
+    const root = progressRoot(options.cwd, options.agentCwd);
+    out(asksHow ? `Usage: ${USAGE_NAME} ${FIND_USAGE}\n\n${FIND_SUMMARY}` : await findAnswered(root, findStore(root).directory, words.join(" ")));
+    return 0;
+  }
   const twoWord = commands[`${first} ${second}`];
   const command = twoWord ?? commands[first];
   if (!command) {
@@ -656,7 +678,8 @@ export async function runCli(argv: string[], options: CliOptions): Promise<numbe
     const store = elsewhere ?? findStore(root);
     const mode = await readQuestionMode();
     if (command === commands["question ask"] && !parsed.values.new) {
-      const before = await askedBefore(root, store.directory, options.agentId);
+      const asking = [...parsed.positionals, ...listOption(parsed.values.option), stringOption(parsed.values.background) ?? ""].join("\n");
+      const before = await askedBefore(root, store.directory, options.agentId, asking);
       if (before) {
         out(`Not asked yet.\n${before}\nIf none of them settles it, ask again with --new.`);
         return 1;
@@ -687,7 +710,8 @@ export async function runCli(argv: string[], options: CliOptions): Promise<numbe
     // clearing doesn't fail the command; the next one tries again.
     let notCleared = "";
     try {
-      await rememberRoot(store.directory, root);
+      if (existsSync(root)) await rememberRoot(store.directory, root);
+      await moveEarlierRuns(store.directory);
       if ((await historyFolder(root)) === null) await clearFinished(store.directory, now());
       await clearRemovedWorktrees(now());
     } catch (error) {

@@ -2,14 +2,15 @@
 // the command appends to and the panel-opened marker. Each function takes the
 // folder that holds them, which `findStore` in store.ts picks. The command and
 // the panel's RPC handlers go through here, so they agree on how they're read.
-import { readFileSync } from "node:fs";
+import { readdirSync, readFileSync } from "node:fs";
 import { access, readdir, readFile, stat } from "node:fs/promises";
 import { join } from "node:path";
 import { EMPTY_DASHBOARD, latestRun, parseProgress, reduceProgress, type Dashboard, type NextIds, type ParsedLine, type Ticket } from "../shared/dashboard.ts";
 import { EVENT_VERSION, eventSchema, PANEL_OPENED_NAME, PROGRESS_FILE_NAME, type ProgressEvent } from "../shared/events.ts";
-import { reduceQuestions, type Question } from "../shared/questions.ts";
+import { reduceQuestions, unsent, type Question } from "../shared/questions.ts";
 import { recordedIn, type Recorded } from "./agents.ts";
 import { CLEARED_NAME, clearedFileName, clearedTicketLines, clearText, heldIdLines, withLinesBack } from "./cleared.ts";
+import { EARLIER_NAME, withoutEarlierRuns } from "./earlier.ts";
 import { withLock } from "./lock.ts";
 import { appendFileIn, makeFolder, writeFileIn } from "./system.ts";
 
@@ -67,7 +68,7 @@ export async function readRun(directory: string): Promise<ProgressEvent[]> {
   return latestRun(parsed?.events ?? []).map(({ event }) => event);
 }
 
-// What the file says of agents, in any run.
+// What the file says of agents.
 export async function readRecorded(directory: string): Promise<Recorded> {
   const parsed = await readParsed(directory);
   if (!parsed) return new Map();
@@ -76,19 +77,26 @@ export async function readRecorded(directory: string): Promise<Recorded> {
   return recorded;
 }
 
-// The questions of every run in the file.
+// The questions in the file: those of the latest run, and earlier ones whose
+// answer has not reached its agent.
 export async function readQuestions(directory: string): Promise<Question[]> {
   const parsed = await readParsed(directory);
   return [...reduceQuestions((parsed?.events ?? []).map(({ event }) => event)).values()];
 }
 
-// The same, with those cleared along with a finished ticket.
+// Those of every run, and those cleared along with a finished ticket.
 export async function readAllQuestions(directory: string): Promise<Question[]> {
-  const files = (await readdir(directory)).filter((name) => CLEARED_NAME.test(name));
-  const cleared = files.flatMap((name) => parseProgress(readClearedSync(directory, name)).events.map(({ event }) => event));
-  const questions = reduceQuestions(cleared);
-  for (const question of await readQuestions(directory)) questions.set(question.id, question);
-  return [...questions.values()];
+  // Read before the files beside it: a line that is moved meanwhile is then seen twice, not missed.
+  const events = (await readParsed(directory))?.events ?? [];
+  const held = heldIdLines(events);
+  const own = events.flatMap(({ line, event }) => (held.has(line) ? [] : [event]));
+  return [...reduceQuestions([...readAsideSync(directory, "question."), ...own]).values()];
+}
+
+// Whether the user or an agent still waits for something on a board nobody works on any more.
+export async function hasQuestionsLeft(directory: string): Promise<boolean> {
+  const { dashboard } = await readProgress(directory);
+  return dashboard.questions.open.length > 0 || (await readQuestions(directory)).some((question) => unsent(question).length > 0);
 }
 
 // Appends what `write` builds from the file as it is now. Commands
@@ -97,8 +105,8 @@ export async function readAllQuestions(directory: string): Promise<Question[]> {
 export async function appendProgress<T>(
   directory: string,
   now: () => Date,
-  // `events` is the latest run as it is now, oldest first. `recorded` is what any run says of agents.
-  write: (state: { dashboard: Dashboard; nextIds: NextIds; events: ProgressEvent[]; recorded: Recorded; cleared: ClearedTickets }) => {
+  // `events` is the latest run as it is now, oldest first. `recorded` reads what any run says of agents.
+  write: (state: { dashboard: Dashboard; nextIds: NextIds; events: ProgressEvent[]; recorded(): Recorded; cleared: ClearedTickets }) => {
     event: EventDraft | EventDraft[];
     result: T;
   },
@@ -119,7 +127,7 @@ export async function appendProgress<T>(
     const readCleared = () => {
       if (clearedEvents) return clearedEvents;
       const held = heldIdLines(run);
-      const saved = parseProgress(readClearedSync(directory, clearedFileName(events))).events;
+      const saved = parseProgress(readBesideSync(directory, clearedFileName(events))).events;
       return (clearedEvents = [...saved, ...run.filter(({ line, event }) => event.type !== "run.start" && !held.has(line))]);
     };
     const cleared: ClearedTickets = {
@@ -136,7 +144,7 @@ export async function appendProgress<T>(
         return ticket;
       },
     };
-    const recorded = recordedIn(parsed.events.map(({ event }) => event));
+    const recorded = () => recordedIn([...readAsideSync(directory, "agent.record"), ...parsed.events.map(({ event }) => event)]);
     const { event, result } = write({ dashboard, nextIds, events, recorded, cleared });
     const lines = [event].flat().map((draft) => {
       const checked = eventSchema.safeParse({ v: EVENT_VERSION, ts: now().toISOString(), ...withoutUndefined(draft) });
@@ -160,19 +168,34 @@ export async function appendProgress<T>(
   });
 }
 
-// Clears finished tickets from runs several agents share. Their lines move to a
-// file per run beside the progress file, so an agent that still holds a cleared
+// Clears finished tickets from a run several agents share. Their lines move to a
+// file beside the progress file, so an agent that still holds a cleared
 // ticket's id can update it.
 export async function clearFinished(directory: string, now: Date): Promise<void> {
-  await withLock(directory, LOCK_NAME, async () => {
-    const text = (await readText(directory)) ?? "";
-    const { events } = parseProgress(text);
+  await moveAside(directory, async (text) => {
     const files = (await readdir(directory)).filter((name) => CLEARED_NAME.test(name));
-    const clearing = clearText(text, events, files, now);
-    if (!clearing) return;
-    // Saved first: a crash in between leaves a line in both files, never in neither.
-    for (const [name, lines] of clearing.cleared) await writeFileIn(directory, name, readClearedSync(directory, name) + lines, { atomic: true });
-    await replaceText(directory, text, clearing.text);
+    return clearText(text, parseProgress(text).events, files, now);
+  });
+}
+
+// Moves the runs before the latest one to a file beside the progress file.
+export async function moveEarlierRuns(directory: string): Promise<void> {
+  const events = (await readParsed(directory))?.events ?? [];
+  // Most often the latest run is all there is, and nobody has to wait for a lock.
+  if ((events.findLast(({ event }) => event.type === "run.start")?.line ?? 1) === 1) return;
+  await moveAside(directory, async (text) => withoutEarlierRuns(text, parseProgress(text).events));
+}
+
+async function moveAside(directory: string, split: (text: string) => Promise<{ text: string; lines: string; name: string } | null>): Promise<void> {
+  await withLock(directory, LOCK_NAME, async () => {
+    const before = (await readText(directory)) ?? "";
+    const moving = await split(before);
+    if (!moving) return;
+    const saved = readBesideSync(directory, moving.name);
+    // Saved first: a crash in between leaves a line in both files, never in
+    // neither. Then the next command finds the lines saved.
+    if (!saved.endsWith(moving.lines)) await writeFileIn(directory, moving.name, saved + moving.lines, { atomic: true });
+    await replaceText(directory, before, moving.text);
   });
 }
 
@@ -197,13 +220,25 @@ async function readText(directory: string): Promise<string | null> {
 }
 
 // Not async: a command looks up a cleared ticket in the middle of building its event.
-function readClearedSync(directory: string, name: string): string {
+function readBesideSync(directory: string, name: string): string {
   try {
     return readFileSync(join(directory, name), "utf8");
   } catch (error) {
     if ((error as NodeJS.ErrnoException).code === "ENOENT") return "";
     throw error;
   }
+}
+
+// The events of one kind that left the progress file, in the order of the runs.
+// These files grow with all that was ever recorded, so only its lines are parsed.
+function readAsideSync(directory: string, kind: "question." | "agent.record"): ProgressEvent[] {
+  const names = readdirSync(directory).filter((name) => CLEARED_NAME.test(name) || EARLIER_NAME.test(name));
+  return names.toSorted().flatMap((name) => {
+    const lines = readBesideSync(directory, name)
+      .split("\n")
+      .filter((line) => line.includes(`"${kind}`));
+    return parseProgress(`${lines.join("\n")}\n`).events.map(({ event }) => event);
+  });
 }
 
 async function readParsed(directory: string): Promise<ReturnType<typeof parseProgress> | null> {

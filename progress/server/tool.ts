@@ -148,7 +148,10 @@ const tools: Record<ProgressToolName, Tool> = {
           )
           .optional(),
         ticket: ticketId("The ticket it's about").optional(),
-        new: z.boolean().optional().describe("True once you have read the project's other questions and none settles yours"),
+        new: z
+          .boolean()
+          .optional()
+          .describe("True once you have read what the first try printed, searched the project's other answers in other words, and none settles yours"),
       }),
       ({ title, question, options, recommend, big, background, files, ticket, new: isNew }) =>
         commandArgs("question ask", [title, question], {

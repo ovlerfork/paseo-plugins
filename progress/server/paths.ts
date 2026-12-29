@@ -33,6 +33,12 @@ export function findRoot(cwd: string): string {
   }
 }
 
+// The worktree a board is for. A removed one has no `.git` entry any more, and
+// the way up from it can lead into another repository.
+export function boardRoot(directory: string): string {
+  return existsSync(directory) ? findRoot(directory) : resolve(directory);
+}
+
 // The worktree a command records progress for. Claude Code gives an isolated
 // subagent its own checkout at .claude/worktrees/<name>, in the repo's main
 // checkout unless a WorktreeCreate hook moves it. The user watches the
