@@ -204,6 +204,10 @@ The progress file, `progress.jsonl`, holds one JSON event per line, each with a 
 
 ## Changelog
 
+### 1.16.2
+
+- [Improved] **New picture of a question.** The README shows how you answer one now, by picking an option and sending it.
+
 ### 1.16.1
 
 - [Fixed] **Send stays in view above the message box.** In the pill's popover, the box for your answer and **Send** stay put while a long question scrolls, on phones too, and the content no longer touches the edge.
