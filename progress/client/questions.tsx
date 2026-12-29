@@ -257,7 +257,16 @@ export function QuestionView({
         {!question.answer ? <QuestionState colors={colors} question={question} /> : null}
       </View>
       {question.answer ? <AnswerSummary colors={colors} question={question} now={now} /> : null}
-      <QuestionDetail colors={colors} question={question} now={now} root={root} onSurface1 onCopy={onCopy} onAnswer={onAnswer} onOpenAttachment={onOpenAttachment} />
+      <QuestionDetail
+        colors={colors}
+        question={question}
+        now={now}
+        root={root}
+        onSurface1
+        onCopy={onCopy}
+        onAnswer={onAnswer}
+        onOpenAttachment={onOpenAttachment}
+      />
       {children}
     </View>
   );
@@ -419,16 +428,33 @@ function AnswerEditor({ colors, question, onAnswer }: { colors: Colors; question
         onChangeText={setWords}
         placeholder={m.answerPlaceholder}
         placeholderTextColor={colors.foregroundMuted}
-        style={{ color: colors.foreground, fontSize: 13, lineHeight: 18, minHeight: 38, padding: 6, borderWidth: 1, borderColor: colors.border, borderRadius: 4 }}
+        style={{
+          color: colors.foreground,
+          fontSize: 13,
+          lineHeight: 18,
+          minHeight: 38,
+          padding: 6,
+          borderWidth: 1,
+          borderColor: colors.border,
+          borderRadius: 4,
+        }}
       />
       <View style={{ flexDirection: "row", alignItems: "center", gap: 8 }}>
-        <Text style={{ flex: 1, color: colors.foregroundMuted, fontSize: 12, lineHeight: 17 }}>{choice ? `${choice}${recommended?.label ? ` · ${recommended.label}` : ""}` : ""}</Text>
+        <Text style={{ flex: 1, color: colors.foregroundMuted, fontSize: 12, lineHeight: 17 }}>
+          {choice ? `${choice}${recommended?.label ? ` · ${recommended.label}` : ""}` : ""}
+        </Text>
         <PressScale
           accessibilityRole="button"
           accessibilityLabel={m.sendAnswer}
-          disabled={!choice.trim() && !words.trim() || sending}
+          disabled={(!choice.trim() && !words.trim()) || sending}
           onPress={() => void send()}
-          style={({ pressed }) => ({ paddingHorizontal: 10, paddingVertical: 6, borderRadius: 4, backgroundColor: pressed ? colors.accent : colors.surface2, opacity: !choice.trim() && !words.trim() || sending ? 0.5 : 1 })}
+          style={({ pressed }) => ({
+            paddingHorizontal: 10,
+            paddingVertical: 6,
+            borderRadius: 4,
+            backgroundColor: pressed ? colors.accent : colors.surface2,
+            opacity: (!choice.trim() && !words.trim()) || sending ? 0.5 : 1,
+          })}
         >
           <Text style={{ color: colors.foreground, fontSize: 12, lineHeight: 16, fontWeight: "600" }}>{sending ? m.sendingAnswer : m.sendAnswer}</Text>
         </PressScale>
@@ -444,7 +470,14 @@ function AnswerEditor({ colors, question, onAnswer }: { colors: Colors; question
                 setChoice(option.letter);
                 setWords(option.label);
               }}
-              style={({ pressed }) => ({ paddingHorizontal: 8, paddingVertical: 4, borderRadius: 999, borderWidth: 1, borderColor: choice === option.letter ? colors.accent : colors.border, backgroundColor: pressed ? colors.surface2 : "transparent" })}
+              style={({ pressed }) => ({
+                paddingHorizontal: 8,
+                paddingVertical: 4,
+                borderRadius: 999,
+                borderWidth: 1,
+                borderColor: choice === option.letter ? colors.accent : colors.border,
+                backgroundColor: pressed ? colors.surface2 : "transparent",
+              })}
             >
               <Text style={{ color: colors.foreground, fontSize: 12, lineHeight: 16 }}>{option.letter}</Text>
             </PressScale>

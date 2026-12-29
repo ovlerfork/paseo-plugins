@@ -26,8 +26,7 @@ export const QUESTION_MODE_RULES: Record<QuestionMode, QuestionModeRules> = {
   stop: {
     label: "Stop",
     hint: "Agents stop all work when they ask, until you answer.",
-    askRule: () =>
-      "Ask any other questions you already have, then stop all work and resume only after an answer. End your turn now and leave the run open.",
+    askRule: () => "Ask any other questions you already have, then stop all work and resume only after an answer. End your turn now and leave the run open.",
     state: () => "stopped",
   },
   "work-around": {

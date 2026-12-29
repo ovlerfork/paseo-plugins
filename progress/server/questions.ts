@@ -81,7 +81,9 @@ async function receiver(context: PluginHandlerContext, asker: string): Promise<{
 }
 
 function answerText(question: Question, choice: string, words: string | undefined): string {
-  return [`${question.id} (${question.title}): ${choice}`, words ? words : "", "This answer was sent from Progress. Continue with the user's choice."].filter(Boolean).join("\n");
+  return [`${question.id} (${question.title}): ${choice}`, words ? words : "", "This answer was sent from Progress. Continue with the user's choice."]
+    .filter(Boolean)
+    .join("\n");
 }
 
 async function send(context: PluginHandlerContext, target: string, status: string | null, text: string, id: string): Promise<void> {
@@ -134,7 +136,15 @@ export async function handleAnswerQuestion(input: AnswerInput, context: PluginHa
         events.push({ type: "question.answer", id: question.id, choice, words, answerId: id, recipients: [target.id] });
       }
       if (!currentDelivery || currentDelivery.state !== "sent") {
-        events.push({ type: "question.delivery", id: deliveryId(id, target.id), question: question.id, target: target.id, messageId: msg, state: "pending", attempts: (currentDelivery?.attempts ?? 0) + 1 });
+        events.push({
+          type: "question.delivery",
+          id: deliveryId(id, target.id),
+          question: question.id,
+          target: target.id,
+          messageId: msg,
+          state: "pending",
+          attempts: (currentDelivery?.attempts ?? 0) + 1,
+        });
       }
       return { event: events, result: undefined };
     },
@@ -171,8 +181,21 @@ export async function retryPendingQuestionDeliveries(paseo: PluginHandlerContext
         const target = await refreshAgent({ paseo } as PluginHandlerContext, delivery.target);
         if (!target || target.archivedAt) continue;
         try {
-          await send({ paseo } as PluginHandlerContext, delivery.target, target.status, answerText(question, question.answer.choice, question.answer.words), delivery.messageId);
-          await recordDelivery(board.directory, question.id, question.answer.answerId ?? answerId(question, question.answer.choice, question.answer.words), delivery.target, delivery.messageId, "sent");
+          await send(
+            { paseo } as PluginHandlerContext,
+            delivery.target,
+            target.status,
+            answerText(question, question.answer.choice, question.answer.words),
+            delivery.messageId,
+          );
+          await recordDelivery(
+            board.directory,
+            question.id,
+            question.answer.answerId ?? answerId(question, question.answer.choice, question.answer.words),
+            delivery.target,
+            delivery.messageId,
+            "sent",
+          );
         } catch (error) {
           await recordDelivery(
             board.directory,
@@ -198,22 +221,25 @@ async function recordDelivery(
   state: "sent" | "failed" | "unavailable",
   error?: string,
 ) {
-  await appendProgress(directory, () => new Date(), ({ dashboard }) => {
-    const question = [...dashboard.questions.open, ...dashboard.questions.answered].find((candidate) => candidate.id === questionId);
-    const current = question && deliveryFor(question, target, msg);
-    return {
-      event: {
-        type: "question.delivery" as const,
-        id: deliveryId(answer, target),
-        question: questionId,
-        target,
-        messageId: msg,
-        state,
-        attempts: current?.attempts ?? 1,
-        error,
-      },
-      result: undefined,
-    };
-  });
+  await appendProgress(
+    directory,
+    () => new Date(),
+    ({ dashboard }) => {
+      const question = [...dashboard.questions.open, ...dashboard.questions.answered].find((candidate) => candidate.id === questionId);
+      const current = question && deliveryFor(question, target, msg);
+      return {
+        event: {
+          type: "question.delivery" as const,
+          id: deliveryId(answer, target),
+          question: questionId,
+          target,
+          messageId: msg,
+          state,
+          attempts: current?.attempts ?? 1,
+          error,
+        },
+        result: undefined,
+      };
+    },
+  );
 }
-

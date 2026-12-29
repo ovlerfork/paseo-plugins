@@ -63,8 +63,7 @@ const git = async (cwd: string, ...args: string[]) =>
 const WORK_AROUND_LINE = `Question mode: Work around, set by the user in Paseo's Settings. For each question, do what "question ask" prints.`;
 const HOLD_RULE =
   "Build no option before the answer, not even your recommendation. Work on everything the question doesn't affect. If nothing else is left, end your turn and leave the run open.";
-const STOP_RULE =
-  "Ask any other questions you already have, then stop all work and resume only after an answer. End your turn now and leave the run open.";
+const STOP_RULE = "Ask any other questions you already have, then stop all work and resume only after an answer. End your turn now and leave the run open.";
 
 const T0 = Date.parse("2026-09-27T19:59:00.000Z");
 const minutes = (count: number) => new Date(T0 + count * 60_000);
@@ -1014,7 +1013,7 @@ test("questions carry the agent's recommendation and wait for the answer, then a
     ["Q2", "Q1"],
     "most recent answer first",
   );
-  assert.deepEqual(dashboard.questions.answered[1].answer, { choice: "B", words: "Leave it alone.", changedCourse: undefined, at: minutes(20).toISOString() });
+  assert.deepEqual(dashboard.questions.answered[1].answer, { choice: "B", words: "Leave it alone.", at: minutes(20).toISOString() });
   assert.equal(headlineText(dashboard), "2 of 4 tickets done");
 });
 

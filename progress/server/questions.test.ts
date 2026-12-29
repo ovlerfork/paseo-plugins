@@ -15,13 +15,26 @@ async function setup() {
   process.env.HOME = root;
   await promisify(execFile)("git", ["init", "-q"], { cwd: root });
   const directory = outsideDirectory(root, root);
-  await appendProgress(directory, () => new Date("2026-12-29T06:00:00.000Z"), () => ({
-    event: [
-      { type: "run.start" as const, title: "Answer test" },
-      { type: "question.ask" as const, id: "Q1", title: "Colour", question: "Which?", options: [{ letter: "A", label: "Blue" }], recommend: "A", mode: "work-around", by: "asker-1" },
-    ],
-    result: undefined,
-  }));
+  await appendProgress(
+    directory,
+    () => new Date("2026-12-29T06:00:00.000Z"),
+    () => ({
+      event: [
+        { type: "run.start" as const, title: "Answer test" },
+        {
+          type: "question.ask" as const,
+          id: "Q1",
+          title: "Colour",
+          question: "Which?",
+          options: [{ letter: "A", label: "Blue" }],
+          recommend: "A",
+          mode: "work-around",
+          by: "asker-1",
+        },
+      ],
+      result: undefined,
+    }),
+  );
   return { root, directory };
 }
 
@@ -66,4 +79,3 @@ test("a failed delivery leaves the recorded answer and a visible failed delivery
   assert.equal(question.answer?.choice, "A");
   assert.equal(question.deliveries[0].state, "failed");
 });
-
