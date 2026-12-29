@@ -64,6 +64,9 @@ export interface ProgressMessages {
   openProgress: string;
   needsYou: string;
   nothingNeedsYou: string;
+  openQuestions: string;
+  noOpenQuestions: string;
+  questionGone: string;
   questionPosition: (total: number) => Around;
   previousQuestion: string;
   nextQuestion: string;

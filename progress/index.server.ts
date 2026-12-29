@@ -1,5 +1,6 @@
 import type { PluginServerContext } from "@getpaseo/plugin/server";
 import { handleGetAttention, handleGetDashboard, handleListFolders, handleMarkPanelOpened, handleSetHistoryFolder } from "./server/dashboard";
+import { handleWatchInbox, startNotifying } from "./server/inbox";
 import { handleInstallLauncher, handleLauncherStatus } from "./server/launcher";
 import { handleCanOpenOnHost, handleOpenDeliverable, handlePreviewDeliverable, handleReadDeliverablePiece } from "./server/open";
 import { mirrorQuestionMode } from "./server/question-mode";
@@ -30,6 +31,7 @@ import {
   readDeliverablePiece,
   sendAnswerAgain,
   setHistoryFolder,
+  watchInbox,
 } from "./shared/rpc";
 import { displaySettings, questionSettings } from "./shared/settings";
 
@@ -39,6 +41,7 @@ export default async function contribute(server: PluginServerContext) {
   server.handle(answerQuestion, handleAnswerQuestion);
   server.handle(getAddressees, handleGetAddressees);
   server.handle(sendAnswerAgain, handleSendAnswerAgain);
+  server.handle(watchInbox, handleWatchInbox);
   server.handle(markPanelOpened, handleMarkPanelOpened);
   server.handle(getLauncherStatus, handleLauncherStatus);
   server.handle(installLauncher, handleInstallLauncher);
@@ -63,12 +66,14 @@ export default async function contribute(server: PluginServerContext) {
   const mirror = mirrorQuestionMode(server.registerSettings(questionSettings));
   await makeFolder(stateRoot());
   const stopSending = startSendingAnswers(server.paseo);
+  const stopNotifying = await startNotifying(server.notifications, server.dataDir);
   // Not awaited: the agent opens only once this returns.
   server.addHook("agent.open.before", async ({ request }) => {
     if (request.purpose === "interactive") sendWhatFailedTo(server.paseo, request.agentId);
   });
   return async () => {
     stopSending();
+    stopNotifying();
     await mirror.stop();
   };
 }

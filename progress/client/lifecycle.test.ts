@@ -25,7 +25,8 @@ test("registers the Progress panel and a Command Center item that opens it as a 
     [{ id: "settings", title: "Settings" }],
     "the plugin has a Settings page in Paseo's Settings",
   );
-  assert.equal(h.screens.length, 0, "an HTML deliverable opens in Paseo's own preview, not a screen of Progress's");
+  assert.deepEqual(plain(h.screens.map(({ id, title }) => ({ id, title }))), [{ id: "questions", title: "Questions" }]);
+  assert.deepEqual(plain(h.sidebarItems.map(({ id, title }) => ({ id, title }))), [{ id: "questions", title: "Questions" }]);
   assert.deepEqual(
     plain(h.filePanels.map(({ id, files }) => ({ id, files }))),
     [{ id: "pdf", files: { extensions: ["pdf"] } }],
@@ -37,8 +38,32 @@ test("registers the Progress panel and a Command Center item that opens it as a 
     h.panels.every((panel) => panel.removed) &&
       h.commandItems.every((entry) => entry.removed) &&
       h.settingsScreens.every((entry) => entry.removed) &&
-      h.filePanels.every((entry) => entry.removed),
+      h.filePanels.every((entry) => entry.removed) &&
+      h.screens.every((entry) => entry.removed) &&
+      h.sidebarItems.every((entry) => entry.removed) &&
+      !h.notificationHandlers.length,
   );
+});
+
+test("a notification opens the question it is about", () => {
+  const h = clientHarness(directory);
+  const stop = h.load("index.client.tsx").default(h.client);
+  const data = { board: "/repo", id: "Q3" };
+  h.notificationHandlers[0]({ event: { type: "opened", notificationId: "n", data }, openScreen: h.client.openScreen });
+  assert.deepEqual(plain(h.openedScreens), [{ screenId: "questions", params: data }]);
+  stop();
+});
+
+test("the next question unfolds once the last unfolded one is answered, unless the user folded them all", () => {
+  const { unfoldedIn } = clientHarness(directory, {
+    "react-native": { Platform: { OS: "web" } },
+  }).load("client/inbox.tsx");
+  assert.deepEqual(plain(unfoldedIn(["a", "b"], undefined)), ["a"], "the first one when the list arrives");
+  assert.deepEqual(plain(unfoldedIn(["new", "a", "b"], ["a"])), ["a"], "one that arrives folds nothing");
+  assert.deepEqual(plain(unfoldedIn(["b", "c"], ["a"])), ["b"]);
+  assert.deepEqual(plain(unfoldedIn(["b", "c"], ["a", "c"])), ["c"]);
+  assert.deepEqual(plain(unfoldedIn(["a", "b"], [])), [], "all folded by the user");
+  assert.equal(unfoldedIn([], ["a"]), undefined);
 });
 
 test("on Android, PDFs opened in a tab keep Paseo's own panel", () => {
@@ -113,7 +138,7 @@ test("one rule decides what the pill shows, its icon, and whether pressing it op
   const phone = { phone: true, running: true };
   const phoneQuiet = { phone: true, running: false };
   const cases: Array<[string, unknown, { phone: boolean; running: boolean }, unknown]> = [
-    ["no progress file", { ...report(2, 1, "ticketsLeft", false), configured: false }, desktop, null],
+    ["no progress anywhere", { ...report(0, 0, "ticketsLeft", false), configured: false }, desktop, null],
     ["questions and stuck", report(2, 1, "ticketsLeft", true), desktop, { mode: "attention", label: "2Q · 1 stuck", icon: "stuck" }],
     ["questions only keep the full word", report(12, 0, "ticketsLeft", true), desktop, { mode: "attention", label: "12 questions", icon: "questions" }],
     ["stuck only", report(0, 2, "ticketsLeft", true), desktop, { mode: "attention", label: "2 stuck", icon: "stuck" }],
@@ -137,6 +162,7 @@ test("one rule decides what the pill shows, its icon, and whether pressing it op
     assert.deepEqual(JSON.parse(JSON.stringify(pillFor(input, workspace))), expected, name);
   }
   assert.equal(pillFor(undefined, desktop), null, "not read yet");
+  assert.equal(pillFor({ ...report(1, 0, "closed", false), configured: false }, desktop).label, "1 question", "asked by a task that runs in another worktree");
   assert.equal(isIdle(report(0, 0, "closed", true)), true);
   assert.equal(isIdle(report(0, 0, "ticketsSettled", true)), false, "a settled run isn't finished yet");
   assert.equal(isIdle(report(1, 0, "closed", true)), false, "a question left on a closed run still counts");

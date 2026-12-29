@@ -71,7 +71,7 @@ export function clientHeadline(locale: ProgressLocale, tree: Pick<Tree, "done" |
   const m = messagesFor(locale);
   const parts: HeadlinePart[] = [{ text: m.headlineDone(tree.done, tree.total, itemLabel), tone: "normal" }];
   if (tree.questions) parts.push({ text: m.questionsWaiting(tree.questions), tone: "normal" });
-  const stuck = tree.stuck.live.length + tree.stuck.abandoned.length;
+  const stuck = tree.stuck.live.length;
   if (stuck) parts.push({ text: m.stuckCount(stuck), tone: "danger" });
   return parts;
 }

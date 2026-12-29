@@ -104,6 +104,8 @@ export function clientHarness(pluginDirectory, modules = {}) {
   const settingsScreens = [];
   const screens = [];
   const openedScreens = [];
+  const sidebarItems = [];
+  const notificationHandlers = [];
   const responses = { "time-since.last-reply.list": { lastReplyAt: {} } };
   let nextTimer = 0;
   function timer(callback, delay, repeat = false) {
@@ -126,11 +128,13 @@ export function clientHarness(pluginDirectory, modules = {}) {
       if (name === "@getpaseo/plugin")
         return {
           defineRpc: (contract) => contract,
+          defineSubscription: (contract) => contract,
           defineAttachmentSource: (attachmentSource) => attachmentSource,
           defineSettings: (definition) => definition,
         };
       if (name === "@getpaseo/plugin/client")
         return {
+          defineTranslations: ({ resources }) => ({ message: (key) => resources.en[key] }),
           openExternalUrl: async (url) => {
             opened.push(url);
           },
@@ -240,6 +244,17 @@ export function clientHarness(pluginDirectory, modules = {}) {
         entry.removed = true;
       };
     },
+    addSidebarHeaderItem(item) {
+      const entry = { ...item, removed: false };
+      sidebarItems.push(entry);
+      return () => {
+        entry.removed = true;
+      };
+    },
+    onNotificationOpen(handler) {
+      notificationHandlers.push(handler);
+      return () => notificationHandlers.splice(notificationHandlers.indexOf(handler), 1);
+    },
     openScreen(input) {
       openedScreens.push(input);
     },
@@ -279,6 +294,8 @@ export function clientHarness(pluginDirectory, modules = {}) {
     settingsScreens,
     screens,
     openedScreens,
+    sidebarItems,
+    notificationHandlers,
     timers,
     responses,
     async flush() {

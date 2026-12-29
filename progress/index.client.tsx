@@ -1,6 +1,9 @@
-import type { PluginClientContext } from "@getpaseo/plugin/client";
+import { defineTranslations, type PluginClientContext } from "@getpaseo/plugin/client";
 import { Platform } from "react-native";
 import { ProgressPanel } from "./client/panel";
+import { InboxRow, InboxScreen, QUESTIONS_SCREEN } from "./client/inbox";
+import { messages as en } from "./client/locales/en";
+import { messages as zhCN } from "./client/locales/zh-CN";
 import { contributePills, progressPanel } from "./client/pills";
 import { QuestionSettings } from "./client/settings";
 import { ProgressLanguageProvider } from "./client/language";
@@ -10,6 +13,8 @@ import { CHAT_ROW_KIND, CHAT_ROW_VERSION, chatRowSchema, transformChatRow } from
 import { ChatRowView } from "./client/chat-row-view";
 
 const SETTINGS_ID = "settings";
+// What Paseo itself writes for the plugin follows the app's language.
+const titles = defineTranslations({ resources: { en: { questions: en.openQuestions }, "zh-CN": { questions: zhCN.openQuestions } } });
 
 export default function contribute(client: PluginClientContext) {
   const stopPills = contributePills(client);
@@ -34,6 +39,28 @@ export default function contribute(client: PluginClientContext) {
     onSelect({ openPanel }) {
       openPanel(panel.id, { location: panel.location });
     },
+  });
+  const stopScreen = client.addScreen({
+    id: QUESTIONS_SCREEN,
+    title: titles.message("questions"),
+    Component: (props) => (
+      <ProgressLanguageProvider>
+        <InboxScreen {...props} />
+      </ProgressLanguageProvider>
+    ),
+  });
+  const stopRow = client.addSidebarHeaderItem({
+    id: QUESTIONS_SCREEN,
+    title: titles.message("questions"),
+    Component: (props) => (
+      <ProgressLanguageProvider>
+        <InboxRow {...props} />
+      </ProgressLanguageProvider>
+    ),
+  });
+  // The plugin's only notifications are about a question (server/inbox.ts).
+  const stopNotifications = client.onNotificationOpen(({ event, openScreen }) => {
+    openScreen({ screenId: QUESTIONS_SCREEN, params: event.data as { board: string; id: string } });
   });
 
   const stopPdf = showsPdfs(Platform.OS)
@@ -78,6 +105,9 @@ export default function contribute(client: PluginClientContext) {
     void stopSettings();
     void stopPanel();
     void stopCommand();
+    void stopScreen();
+    void stopRow();
+    stopNotifications();
     stopPills();
   };
 }

@@ -307,7 +307,7 @@ const storyTabs = new Map<string, StoryTab>();
 // Paseo titles a chat from the first line of its first message, cut at 60
 // characters without an ellipsis (create-agent-title.ts); add the one it left off.
 const PASEO_TITLE_CUT = 60;
-function agentTitle(raw: string | null, fallback: string): string {
+export function agentTitle(raw: string | null, fallback: string): string {
   const title = raw?.trim();
   if (!title) return fallback;
   return title.length === PASEO_TITLE_CUT ? `${title.trimEnd()}…` : title;
@@ -357,7 +357,7 @@ function WorkspaceRow({ colors, workspaceId, onOpen }: { colors: Colors; workspa
 }
 
 // A quiet line in the summary: who's on it or where, and the way there.
-function PlaceRow({
+export function PlaceRow({
   colors,
   icon,
   name,

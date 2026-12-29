@@ -41,11 +41,35 @@ export interface Tree {
   done: number;
   total: number;
   questions: number;
-  // Of every board shown. What closed agents left behind stands apart: nobody will clear it.
-  stuck: { live: StuckItem[]; abandoned: StuckItem[] };
+  stuck: ForUser["stuck"];
   // When any board shown last changed.
   updatedAt: string | null;
   progress: Dashboard["progress"];
+}
+
+// What waits for the user on a board and on those shown with it. The panel, the
+// pill and its popover all count this, so they agree.
+export interface ForUser {
+  // Each with the worktree root and the board it was asked on.
+  questions: Array<{ board: string; dashboard: Dashboard; question: Question }>;
+  // What closed agents left behind stands apart: nobody will clear it.
+  stuck: { live: StuckItem[]; abandoned: StuckItem[] };
+}
+
+export function forUser(root: string, dashboard: Dashboard, levels: Levels): ForUser {
+  const boards = [{ root, dashboard }, ...levels.boards];
+  const left = new Set(levels.tickets.flatMap((ticket) => (ticket.abandoned ? [onBoard(ticket.board, ticket.id)] : [])));
+  const stuck: ForUser["stuck"] = { live: [], abandoned: [] };
+  for (const board of boards) {
+    for (const item of board.dashboard.stuck) {
+      const abandoned = item.ticketId !== undefined && left.has(onBoard(board.root, item.ticketId));
+      (abandoned ? stuck.abandoned : stuck.live).push({ ...item, key: onBoard(board.root, item.key) });
+    }
+  }
+  return {
+    questions: boards.flatMap((board) => board.dashboard.questions.open.map((question) => ({ board: board.root, dashboard: board.dashboard, question }))),
+    stuck,
+  };
 }
 
 const openedAt = (unit: Unit) => unit.ticket.history[0].at;
@@ -84,13 +108,12 @@ export function buildTree(root: string, dashboard: Dashboard, levels: Levels): T
       });
     }
   }
-  const looseStuck: StuckItem[] = [];
   for (const [board, shown] of boards) {
     const keyOf = (kind: string, { id, ticketId }: { id: string; ticketId?: string }) =>
       (ticketId ? onBoard(board, ticketId) : levels.untagged[`${kind} ${onBoard(board, id)}`]) ?? "";
     for (const { on, line } of linesOf(shown, keyOf)) (units.get(on)?.log ?? loose).push({ ...line, key: onBoard(board, line.key) });
     for (const question of shown.questions.open) units.get(keyOf("question", question))?.questions.push(question);
-    for (const item of shown.stuck) (units.get(onBoard(board, item.ticketId ?? ""))?.stuck ?? looseStuck).push({ ...item, key: onBoard(board, item.key) });
+    for (const item of shown.stuck) units.get(onBoard(board, item.ticketId ?? ""))?.stuck.push(item);
   }
 
   const top: Unit[] = [];
@@ -113,18 +136,15 @@ export function buildTree(root: string, dashboard: Dashboard, levels: Levels): T
   };
   top.forEach(settle);
   const list = inOrder(top);
-  const all = [...boards.values()];
+  const waiting = forUser(root, dashboard, levels);
   return {
     units: list,
     log: newestFirst(loose),
     done: total(list, (unit) => piecesOf(unit).done),
     total: total(list, (unit) => piecesOf(unit).total),
-    questions: total(all, (board) => board.questions.open.length),
-    stuck: {
-      live: [...looseStuck, ...[...units.values()].flatMap((unit) => (unit.abandoned ? [] : unit.stuck))],
-      abandoned: [...units.values()].flatMap((unit) => (unit.abandoned ? unit.stuck : [])),
-    },
-    updatedAt: all.reduce<string | null>((latest, { updatedAt }) => (updatedAt && (!latest || updatedAt > latest) ? updatedAt : latest), null),
+    questions: waiting.questions.length,
+    stuck: waiting.stuck,
+    updatedAt: [...boards.values()].reduce<string | null>((latest, { updatedAt }) => (updatedAt && (!latest || updatedAt > latest) ? updatedAt : latest), null),
     progress: progressOf(list, [...units.values()], dashboard.run?.startedAt),
   };
 }

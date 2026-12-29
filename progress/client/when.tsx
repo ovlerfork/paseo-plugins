@@ -1,5 +1,5 @@
 import type { PluginWorkspacePanelProps } from "@getpaseo/plugin/client";
-import React from "react";
+import React, { useEffect, useState } from "react";
 import { Text } from "react-native";
 import { formatClientAgo, formatClientClock } from "./i18n";
 import { useNarrow } from "./narrow";
@@ -25,4 +25,14 @@ export function When({ colors, iso, now }: { colors: Colors; iso: string; now: n
       <Text style={{ color: colors.foregroundMuted, opacity: 0.7 }}>{m.parenthetical(ago)}</Text>
     </Text>
   );
+}
+
+// Re-renders on an interval so "11m ago" keeps counting between polls.
+export function useNow(intervalMs: number): number {
+  const [now, setNow] = useState(() => Date.now());
+  useEffect(() => {
+    const id = setInterval(() => setNow(Date.now()), intervalMs);
+    return () => clearInterval(id);
+  }, [intervalMs]);
+  return now;
 }

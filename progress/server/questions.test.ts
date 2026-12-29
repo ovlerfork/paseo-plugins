@@ -1,65 +1,13 @@
 import assert from "node:assert/strict";
-import { execFileSync } from "node:child_process";
-import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { mkdirSync, rmSync, writeFileSync } from "node:fs";
 import { basename, join } from "node:path";
-import test, { type TestContext } from "node:test";
-import { runCli } from "./cli.ts";
+import test from "node:test";
 import { appendProgress, readProgress, readQuestions } from "./progress-file.ts";
 import { handleAnswerQuestion, handleGetAddressees, handleSendAnswerAgain, sendWhatFailedTo, startSendingAnswers } from "./questions.ts";
+import { type Agents, ASK, run, setup, until } from "../../test-support/progress-boards.ts";
 import { clearRemovedWorktrees, findStore } from "./store.ts";
 
-// Not in the Node types here.
-const { DatabaseSync } = (await import("node:sqlite" as string)) as any;
-
-type Agents = Record<string, { title?: string; parent?: string; archived?: boolean; cwd?: string }>;
 type Paseo = Parameters<typeof startSendingAnswers>[0];
-
-// A home of its own, with a repository, a Paseo database and the agents in it.
-function setup(t: TestContext, agents: Agents, worktrees: string[] = []) {
-  const home = realpathSync(mkdtempSync(join(tmpdir(), "progress-questions-")));
-  const { HOME, PASEO_HOME } = process.env;
-  Object.assign(process.env, { HOME: home, PASEO_HOME: home });
-  t.after(() => {
-    Object.assign(process.env, { HOME });
-    if (PASEO_HOME === undefined) delete process.env.PASEO_HOME;
-    else process.env.PASEO_HOME = PASEO_HOME;
-    rmSync(home, { recursive: true, force: true });
-  });
-  const shop = join(home, "shop");
-  mkdirSync(shop);
-  const git = (...args: string[]) => execFileSync("git", ["-C", shop, "-c", "user.name=t", "-c", "user.email=t@example.com", ...args], { stdio: "ignore" });
-  git("init", "-q");
-  git("commit", "-q", "--allow-empty", "-m", "first");
-  const trees = worktrees.map((name) => {
-    const tree = join(home, ".paseo", "worktrees", "p1", name);
-    git("worktree", "add", "-q", "-b", name, tree);
-    return tree;
-  });
-  const save = () => {
-    const database = new DatabaseSync(join(home, "paseo.db"));
-    database.exec(
-      "CREATE TABLE IF NOT EXISTS agents (id TEXT PRIMARY KEY, title TEXT, workspace_id TEXT, cwd TEXT, archived_at TEXT, last_status TEXT, updated_at TEXT, record_json TEXT)",
-    );
-    for (const [id, { title = id, parent, archived, cwd = shop }] of Object.entries(agents)) {
-      const labels = parent ? { "paseo.parent-agent-id": parent } : {};
-      database
-        .prepare("INSERT OR REPLACE INTO agents (id, title, cwd, archived_at, updated_at, record_json) VALUES (?, ?, ?, ?, ?, ?)")
-        .run(id, title, cwd, archived ? "2026-12-29T00:00:00Z" : null, "2026-12-29T00:00:00Z", JSON.stringify({ labels }));
-    }
-    database.close();
-  };
-  save();
-  return { home, shop, trees, save };
-}
-
-async function run(cwd: string, agentId: string | undefined, ...argv: string[]) {
-  const lines: string[] = [];
-  const code = await runCli(argv, { cwd, agentId, out: (line) => lines.push(line) });
-  return { code, text: lines.join("\n") };
-}
-
-const ASK = ["question", "ask", "Colour", "Which colour?", "--option", "A=Blue", "--option", "B=Green | Calmer", "--recommend", "A"];
 
 // Paseo as the outbox sees it. `refuse` makes a send fail.
 function fakePaseo() {
@@ -80,14 +28,6 @@ function fakePaseo() {
     },
   } as unknown as Paseo;
   return { paseo, sent, state };
-}
-
-async function until(done: () => boolean | Promise<boolean>) {
-  for (let i = 0; i < 200; i++) {
-    if (await done()) return;
-    await new Promise((resolve) => setTimeout(resolve, 10));
-  }
-  assert.fail("it never happened");
 }
 
 test("an answer goes to the agent that asked and to each follower, and joins a running turn", async (t) => {

@@ -4,6 +4,7 @@ import { join } from "node:path";
 import { hasTicketsAndAllSettled, type Dashboard } from "../shared/dashboard.ts";
 import { PROGRESS_FILE_NAME } from "../shared/events.ts";
 import type { AttentionResult, DashboardResult, RunState } from "../shared/rpc.ts";
+import { forUser } from "../shared/units.ts";
 import { readLevels } from "./levels.ts";
 import { markPanelOpened, readProgress } from "./progress-file.ts";
 import { findRoot } from "./paths.ts";
@@ -46,11 +47,14 @@ export async function handleGetDashboard(
 
 // Just what a message-box pill needs, so polling every workspace stays small.
 export async function handleGetAttention(input: { workspaceId: string; workspaceDirectory: string }, _context: PluginHandlerContext): Promise<AttentionResult> {
-  const { configured, dashboard, panelOpened } = await readProgress((await findStore(findRoot(input.workspaceDirectory))).directory);
+  const root = findRoot(input.workspaceDirectory);
+  const { directory } = findStore(root);
+  const { configured, dashboard, panelOpened } = await readProgress(directory);
+  const { questions, stuck } = forUser(root, dashboard, await readLevels(root, input.workspaceId, { directory, dashboard }));
   return {
     configured,
-    questions: dashboard.questions.open.length,
-    stuck: dashboard.stuck.length,
+    questions: questions.length,
+    stuck: stuck.live.length,
     run: runState(dashboard),
     panelOpened,
   };

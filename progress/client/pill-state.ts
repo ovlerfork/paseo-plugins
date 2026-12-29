@@ -17,7 +17,8 @@ export function pillFor(
   workspace: { phone: boolean; running: boolean },
   m: ProgressMessages = messagesFor("en"),
 ): Pill | null {
-  if (!report?.configured) return null;
+  if (!report) return null;
+  // Tasks started from here have theirs in other worktrees, so there need be no progress in this one.
   const { questions, stuck } = report;
   if (questions || stuck) {
     // Paseo cuts composer pills off at 160 px, so when something is stuck
@@ -27,7 +28,7 @@ export function pillFor(
     if (stuck) parts.push(m.stuckCount(stuck));
     return { mode: "attention", label: parts.join(" · "), icon: stuck ? "stuck" : "questions" };
   }
-  if (report.run === "closed") return null;
+  if (!report.configured || report.run === "closed") return null;
   const icon = report.run === "ticketsLeft" && workspace.running ? "working" : "checklist";
   if (!report.panelOpened) return { mode: "started", label: "Progress", icon };
   if (workspace.phone) return { mode: "open", label: "Progress", icon };

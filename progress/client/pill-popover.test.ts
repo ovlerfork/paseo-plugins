@@ -50,17 +50,20 @@ function popover(questions: string[]) {
   });
   messages = h.load("client/i18n.ts").messagesFor("en");
   const { AttentionList } = h.load("client/pill-popover.tsx");
-  const dashboard = { questions: { open: questions.map((id) => ({ id, question: `Question ${id}`, options: [] })) }, stuck: [] };
+  const waiting = {
+    questions: questions.map((id) => ({ board: "/repo", dashboard: { run: null }, question: { id, question: `Question ${id}`, options: [] } })),
+    stuck: { live: [], abandoned: [] },
+  };
   const render = () => {
     cursor = 0;
     const tree = AttentionList({
       colors: { surface0: "#ffffff", surface1: "#f4f4f5" },
-      dashboard,
+      waiting,
       workspaceId: "w",
       root: "/repo",
       touch: false,
       onSurface1: true,
-      onOpenAttachment() {},
+      close() {},
     });
     const shown = find(tree, (props) => "question" in props && "onAnswered" in props);
     const button = (label: string): Record<string, any> => {
@@ -166,7 +169,7 @@ function arrowSize(layout: { compact: boolean; platform: "ios" | "android" | "we
     "react-native": { Platform: { OS: "web" }, View: "View", Text: "Text" },
     "@getpaseo/plugin/client": { useWorkspace: () => "/work", useRpc: () => async () => ({}), useAgent: () => null },
     "@tanstack/react-query": {
-      useQuery: () => ({ data: { configured: true, root: "/work", dashboard } }),
+      useQuery: () => ({ data: { configured: true, root: "/work", dashboard, levels: { boards: [], tickets: [], untagged: {} } } }),
       useQueryClient: () => ({ getQueryData: () => undefined }),
     },
     "@getpaseo/plugin/client/ui": {
@@ -188,7 +191,7 @@ function arrowSize(layout: { compact: boolean; platform: "ios" | "android" | "we
     close() {},
     openPanel() {},
   });
-  const list = find(tree, (props) => "dashboard" in props && "touch" in props)!;
+  const list = find(tree, (props) => "waiting" in props && "touch" in props)!;
   const drawn = (list.type as (props: unknown) => Element)(list.props);
   const next = find(drawn, (props) => props.label === "Next question")!;
   const button = (next.type as (props: unknown) => Element)(next.props);

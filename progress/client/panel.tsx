@@ -9,7 +9,7 @@ import { WorkingIcon } from "./spinner";
 import { IconSwap, PressScale, Presence, StaggerRoot, nativeDriver } from "./motion";
 import { SectionTitle } from "./section-title";
 import { raised } from "./surfaces";
-import { unbroken, When } from "./when";
+import { unbroken, useNow, When } from "./when";
 import React, { useEffect, useMemo, useRef, useState } from "react";
 import { ActivityIndicator, Animated, Platform, ScrollView, Text, View } from "react-native";
 import { livenessOf, statusLineState, type Dashboard, type FileIssue, type Liveness, type ProgressSegment, type StuckItem } from "../shared/dashboard";
@@ -186,16 +186,6 @@ function StatusLine({ icon, children }: { icon: React.ReactNode; children: React
       <View style={{ flex: 1, minWidth: 0 }}>{children}</View>
     </View>
   );
-}
-
-// Re-renders on an interval so "11m ago" keeps counting between polls.
-function useNow(intervalMs: number): number {
-  const [now, setNow] = useState(() => Date.now());
-  useEffect(() => {
-    const id = setInterval(() => setNow(Date.now()), intervalMs);
-    return () => clearInterval(id);
-  }, [intervalMs]);
-  return now;
 }
 
 const WIDE_MIN = 760;

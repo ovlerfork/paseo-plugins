@@ -3,16 +3,16 @@
 // recorded after it, so an answer whose agent it never reached is known from
 // the file alone, and goes out when the plugin starts or the agent opens.
 import { createHash } from "node:crypto";
-import { existsSync, watch } from "node:fs";
-import { basename, dirname, join } from "node:path";
+import { existsSync } from "node:fs";
+import { basename } from "node:path";
 import type { PluginHandlerContext } from "@getpaseo/plugin/server";
-import { PROGRESS_FILE_NAME } from "../shared/events.ts";
 import { afterAnswer, answerInWords, choiceOf, isAsRecommended, recipientsOf, unsent, type Delivery, type Question } from "../shared/questions.ts";
 import type { Addressee } from "../shared/rpc.ts";
 import { readAgents, type AgentRecord } from "./agents.ts";
+import { onBoardChange } from "./board-changes.ts";
 import { findRoot } from "./paths.ts";
 import { appendProgress, readQuestions } from "./progress-file.ts";
-import { findStore, listBoards, saveRunCopy, stateRoot } from "./store.ts";
+import { findStore, listBoards, saveRunCopy } from "./store.ts";
 
 type Paseo = PluginHandlerContext["paseo"];
 // `directory` is any folder of the worktree the question was asked in, which
@@ -151,18 +151,15 @@ function deliverEverywhere(paseo: Paseo, wanted: Parameters<typeof deliver>[2], 
 // command that records an answer given in chat runs outside the plugin, so
 // the files are watched. Returns what stops it.
 export function startSendingAnswers(paseo: Paseo): () => void {
-  const watcher = watch(stateRoot(), { recursive: true }, (_event, name) => {
-    if (!name || basename(name) !== PROGRESS_FILE_NAME) return;
-    const directory = join(stateRoot(), dirname(name));
+  const stop = onBoardChange((directory) => {
     // Not one that failed: recording that is a change as well.
     logged(
       deliver(paseo, directory, (_question, _recipient, last) => !last),
       `of ${directory}`,
     );
   });
-  watcher.on("error", (error) => console.error("Could not watch the progress files:", error));
   deliverEverywhere(paseo, () => true, "at start");
-  return () => watcher.close();
+  return stop;
 }
 
 // An agent that opens gets what could not be sent to it before.

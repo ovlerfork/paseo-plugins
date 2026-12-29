@@ -3,7 +3,7 @@ import { Icon, Modal } from "@getpaseo/plugin/client/ui";
 import React, { useEffect, useRef, useState } from "react";
 import { isPage } from "../shared/attachments";
 import type { Dashboard, Liveness, Question } from "../shared/dashboard";
-import { type Attachment, attachmentIcon, useAttachmentOpener } from "./attachments";
+import { type Attachment, attachmentIcon, isPreviewable, useAttachmentOpener } from "./attachments";
 import { NarrowProvider } from "./narrow";
 import { BackButton, galleryFiles, PreviewContent } from "./preview";
 import { previewKind } from "../shared/attachments";
@@ -193,6 +193,30 @@ export function StackedDialog({
       </Modal.Content>
     </Modal>
   );
+}
+
+// Opens the files of what is on screen, those that preview in a dialog over it.
+// `onLeave` runs when a file opens somewhere else.
+export function useFileDialog({ colors, now, context, onLeave }: { colors: Colors; now: number; context: AttachmentContext; onLeave?(): void }) {
+  const [previewing, setPreviewing] = useState<{ attachment: Attachment; group: Attachment[] } | null>(null);
+  const group = useRef<Attachment[]>([]);
+  const opener = useAttachmentOpener({ ...context, onPreview: (attachment) => setPreviewing({ attachment, group: galleryFiles(group.current) }) });
+  return {
+    openFile(attachment: Attachment, from: Attachment[]) {
+      group.current = from;
+      if (!isPreviewable(attachment)) onLeave?.();
+      void opener.open(attachment);
+    },
+    dialog: (
+      <StackedDialog
+        colors={colors}
+        now={now}
+        onClose={() => setPreviewing(null)}
+        context={context}
+        root={previewing ? { kind: "preview", ...previewing, fullScreen: false } : null}
+      />
+    ),
+  };
 }
 
 function stepKey(step: Step): string {

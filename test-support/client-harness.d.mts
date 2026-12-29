@@ -24,6 +24,9 @@ export function clientHarness(
   settingsScreens: Array<any & { removed: boolean }>;
   screens: Array<any & { removed: boolean }>;
   openedScreens: any[];
+  sidebarItems: Array<any & { removed: boolean }>;
+  /** What the contribution does when one of its notifications is opened. */
+  notificationHandlers: Array<(context: any) => void>;
   /** URLs passed to openExternalUrl. */
   opened: string[];
   timers: Map<number, { callback(): void; delay: number }>;

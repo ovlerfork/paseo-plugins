@@ -1,7 +1,8 @@
-import { defineRpc } from "@getpaseo/plugin";
+import { defineRpc, defineSubscription } from "@getpaseo/plugin";
 import { z } from "zod";
 import type { Dashboard } from "./dashboard.ts";
 import type { Levels } from "./levels.ts";
+import type { Question } from "./questions.ts";
 import type { WhatsNew } from "./whats-new.ts";
 
 // `panelOpened`: the Progress panel has been opened for this worktree before.
@@ -35,6 +36,7 @@ export const getDashboard = defineRpc({
   output: z.custom<DashboardResult | { unchanged: true; version: string }>(),
 });
 
+// `questions` and `stuck` count what the workspace's panel shows, the tasks in other worktrees included.
 export type RunState = "closed" | "ticketsLeft" | "ticketsSettled";
 export type AttentionResult = { configured: boolean; questions: number; stuck: number; run: RunState; panelOpened: boolean };
 
@@ -75,6 +77,25 @@ export const answerQuestion = defineRpc({
 });
 
 export const sendAnswerAgain = defineRpc({ name: "progress.question.send-again", input: questionRef, output: z.array(addressee) });
+
+// A question of any worktree, with what the user needs to place it.
+export interface InboxQuestion {
+  // The root of the worktree it was asked in.
+  board: string;
+  question: Question;
+  // The ticket it is about, or else the run.
+  task: string | null;
+  asker: { id: string; title: string | null; workspaceId: string | null } | null;
+}
+
+// Sends the open questions of every worktree, now and whenever they change,
+// and with them the answers that have not reached their agents. The question
+// `id` on `board` is sent whatever became of it, unless it was withdrawn.
+export const watchInbox = defineSubscription({
+  name: "progress.inbox",
+  input: z.object({ board: z.string().optional(), id: z.string().optional() }),
+  event: z.custom<InboxQuestion[]>(),
+});
 
 // Records that the Progress panel was opened, so the "Progress" pill goes away for good.
 export const markPanelOpened = defineRpc({
