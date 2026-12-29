@@ -21,7 +21,7 @@ The dashboard shows:
 
 <img src="images/5-settings.png" alt="Progress settings in Paseo: Questions set to Work around, Language set to System, the Agent Skills section with View skill, and Agent tools showing Paseo tools off with how to turn them on" width="600">
 
-The panel lives in Explorer, beside the agent chat, so you can watch both. Open it from Command Center with **Open Progress**. The cog at the top right of the panel opens the plugin's Settings. After an update, the panel shows what's new once, including any versions you skipped. When questions are waiting or something is stuck, a pill above the message box says so, for example `3 questions`. With something stuck too, it shortens to `3Q · 1 stuck` to fit. Pressing it opens a popover with an open question to answer, and what is stuck, so you can answer without leaving the chat. With more than one question, the arrows beside **Question 1 of 3** step through them. After you send an answer, the popover shows the next question. **Open Progress** at the bottom opens the panel in Explorer.
+The panel lives in Explorer, beside the agent chat, so you can watch both. Open it from Command Center with **Open Progress**. The cog at the top right of the panel opens the plugin's Settings. After an update, the panel shows what's new once, including any versions you skipped. When questions are waiting or something is stuck, a pill above the message box says so, for example `3 questions`. It counts what the panel shows, with the tasks that run in other worktrees, and leaves out what closed agents left stuck. With something stuck too, it shortens to `3Q · 1 stuck` to fit. Pressing it opens a popover with an open question to answer, and what is stuck, so you can answer without leaving the chat. With more than one question, the arrows beside **Question 1 of 3** step through them. After you send an answer, the popover shows the next question. **Open Progress** at the bottom opens the panel in Explorer.
 
 <img src="images/4-pill.png" alt="The pill above the message box, showing two questions waiting" width="600">
 
@@ -71,6 +71,12 @@ Nobody has to record any of this. A ticket belongs to the agent named with `--ow
 - Tickets with a question or something stuck, on them or below, come first. Then come those being worked on, then what is next.
 - Unfinished tickets fold into one line at the end when their agent and every agent above it are closed.
 - A task elsewhere that ended before this dashboard's run began isn't shown.
+
+## Every open question in one place
+
+Agents often ask from worktrees and background workspaces you never open. **Questions** in the sidebar counts the open questions of every worktree on the host. Press it for a list of them, each with its task and the agent that asked. The first one is open to answer, with the same options, box and **Send** as in the panel, and the next one opens once you have answered it. **Open chat** goes to the agent. Questions an agent waits on come before those where it builds its own pick meanwhile. An answer that didn't reach its agent stays in the list with **Send again**. You can move or hide the sidebar entry in Paseo's **Settings → Sidebar**.
+
+Each new question also sends a notification, and pressing it opens that question. Paseo sends none while you are looking at the agent that asks. Turn them off in **Settings → Notifications**.
 
 ## Answers
 
@@ -195,7 +201,7 @@ The progress file, `progress.jsonl`, holds one JSON event per line, each with a 
 - Agents get the Progress tools only on Paseo 0.14 and later, with Paseo tools turned on for the host. The setting also lets agents start, message and stop other agents, so Progress leaves it to you.
 - On Paseo 0.11 and later, an agent waiting on background subagents counts as idle. If those subagents record nothing, the dashboard shows "possibly stale" after 15 minutes while they're still working.
 - The command runs on the machine that hosts the Paseo daemon, and it needs Node.js 22.18 or later there.
-- Each worktree keeps its own dashboard. A panel adds the tickets of other worktrees only when agents started from it work on them, and only on the same Paseo host. The pill above the message box counts its own worktree.
+- Each worktree keeps its own dashboard. A panel adds the tickets of other worktrees only when agents started from it work on them, and only on the same Paseo host. **Questions** in the sidebar has the questions of every worktree on the host.
 - When Paseo removes a worktree it made under `~/.paseo/worktrees`, the next command in any worktree moves its progress folder to `~/.local/state/paseo-progress/removed-worktrees/`, with the date added to its name. Progress never deletes it; to use it again, move it back under its old name. The folder of any other checkout you delete stays where it is.
 - Paseo can't open a panel without switching you to its workspace. So a new run shows a "Progress" pill, and you open the panel yourself.
 - Pills check busy worktrees every 5 seconds and quiet ones every 30. In a quiet worktree, a new question can take up to half a minute to show.
@@ -203,6 +209,12 @@ The progress file, `progress.jsonl`, holds one JSON event per line, each with a 
 - Stale warnings and overdue times use the daemon host's clock.
 
 ## Changelog
+
+### 1.17.0
+
+- [New] **Every open question in one place.** **Questions** in Paseo's sidebar counts the open questions of all worktrees and opens a list where you answer them, also those of agents in workspaces you never open.
+- [New] **A notification for each new question.** Pressing it opens that question, ready to answer.
+- [Fixed] **The pill and the panel count the same.** The pill above the message box now includes the tasks that run in other worktrees, and neither counts what closed agents left stuck.
 
 ### 1.16.2
 
