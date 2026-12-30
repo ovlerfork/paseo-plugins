@@ -10,6 +10,7 @@ import { QUESTION_MODE_RULES, type QuestionMode } from "../shared/question-modes
 import {
   appendProgress,
   clearFinished,
+  countCleared,
   InvalidEvent,
   moveEarlierRuns,
   readProgress,
@@ -595,10 +596,9 @@ async function cutToPart(dashboard: Dashboard, directory: string, agentId: strin
 async function show(options: CliOptions, all: boolean, now: Date): Promise<string> {
   const root = progressRoot(options.cwd, options.agentCwd);
   const store = await findStore(root);
-  let { dashboard } = await readProgress(store.directory, now);
-  let leftOut = 0;
-  if (options.agentId && !all) ({ dashboard, leftOut } = await cutToPart(dashboard, store.directory, options.agentId));
-  return `Worktree: ${root}\n${modeLine(await readQuestionMode())}\n\n${dashboardText(dashboard, now.getTime(), leftOut)}`;
+  const { dashboard: whole } = await readProgress(store.directory, now);
+  const { dashboard, leftOut } = options.agentId && !all ? await cutToPart(whole, store.directory, options.agentId) : { dashboard: whole, leftOut: 0 };
+  return `Worktree: ${root}\n${modeLine(await readQuestionMode())}\n\n${dashboardText(dashboard, now.getTime(), leftOut, dashboard === whole ? await countCleared(store.directory) : undefined)}`;
 }
 
 // The agent tools describe themselves with the summaries agents see in --help.

@@ -133,6 +133,13 @@ test("headlines derive from structured counts while preserving server copy and c
     { text: "1 项卡住", tone: "danger" },
   ]);
   assert.equal(dashboard.headline[0].text, "Server copy");
+  // Finished tickets were cleared: plain counts, no share of a total.
+  const cleared = { done: 464, skipped: 19 };
+  assert.equal(clientHeadline("en", tree, "API Task", cleared)[0].text, "1 in progress");
+  assert.deepEqual(plain(clientHeadline("zh-CN", tree, "API Task", cleared)).slice(0, 2), [
+    { text: "1 项进行中", tone: "normal" },
+    { text: "465 项已完成", tone: "normal" },
+  ]);
 });
 
 test("timeline descriptors preserve English labels and distinguish Added from later not-started steps", () => {

@@ -3,7 +3,7 @@ import { existsSync } from "node:fs";
 import { readFile } from "node:fs/promises";
 import { join } from "node:path";
 import type { PluginNotifications } from "@getpaseo/plugin/server";
-import { onBoard, ticketHoldings, type Board } from "../shared/levels.ts";
+import { headingOf, onBoard, ticketHoldings, type Board } from "../shared/levels.ts";
 import { unsent, type Question } from "../shared/questions.ts";
 import type { InboxQuestion } from "../shared/rpc.ts";
 import type { AgentRecord } from "./agents.ts";
@@ -42,7 +42,7 @@ async function readNamed(root: string, id: string): Promise<InboxQuestion | unde
 }
 
 function entryOf(board: Board, question: Question, agents: Map<string, AgentRecord>): InboxQuestion {
-  const { tickets, run } = board.dashboard;
+  const { tickets } = board.dashboard;
   const holdings = ticketHoldings(board.events, agents);
   const ticket =
     tickets.find(({ id }) => id === question.ticketId) ??
@@ -52,7 +52,7 @@ function entryOf(board: Board, question: Question, agents: Map<string, AgentReco
     board: board.root,
     question,
     // The run now on the board is not the one an earlier question was about.
-    task: ticket?.title ?? (question.fromEarlierRun ? null : (run?.title ?? null)),
+    task: ticket?.title ?? (question.fromEarlierRun ? null : (headingOf(board, agents).run?.title ?? null)),
     asker: asker ? { id: asker.id, title: asker.title, workspaceId: asker.workspaceId } : null,
   };
 }

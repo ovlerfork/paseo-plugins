@@ -191,6 +191,23 @@ export function hasTicketsAndAllSettled(tickets: Ticket[]): boolean {
   return tickets.length > 0 && tickets.every(isSettled);
 }
 
+// How many finished tickets were cleared from a run several agents share.
+export interface Cleared {
+  done: number;
+  skipped: number;
+}
+
+export const NOTHING_CLEARED: Cleared = { done: 0, skipped: 0 };
+
+// How a run stands once finished tickets were cleared from it. New tasks keep
+// coming on such a run and what is left is mostly unfinished, so a share of a
+// total would say nothing: these are plain counts. Null while nothing was cleared.
+export function standing(tickets: Ticket[], cleared: Cleared): { working: number; notStarted: number; done: number } | null {
+  if (!cleared.done && !cleared.skipped) return null;
+  const count = (...statuses: TicketStatus[]) => tickets.filter(({ status }) => statuses.includes(status)).length;
+  return { working: count("working", "blocked"), notStarted: count("not_started"), done: cleared.done + count("done") };
+}
+
 export type Liveness = "running" | "paused" | "stalled";
 
 export function livenessOf(dashboard: Pick<Dashboard, "stale">, agentRunning: boolean): Liveness {

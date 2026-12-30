@@ -3,7 +3,7 @@
 // one folder per worktree, so git never sees them and nothing needs hiding.
 // Only runs the user asks to save are written into the repo, one file per run.
 import { createHash } from "node:crypto";
-import { existsSync, readFileSync, realpathSync } from "node:fs";
+import { existsSync, readFileSync, realpathSync, statSync } from "node:fs";
 import { readdir, readFile, realpath, stat } from "node:fs/promises";
 import { homedir } from "node:os";
 import { basename, join, normalize, resolve, sep } from "node:path";
@@ -86,6 +86,11 @@ export interface BoardFolder {
   directory: string;
   // The worktree was removed. Its board is still here for the questions on it.
   removed: boolean;
+}
+
+// A linked git worktree, not the repository's main checkout: its .git is a file.
+export function isLinkedWorktree(root: string): boolean {
+  return statSync(join(root, ".git"), { throwIfNoEntry: false })?.isFile() ?? false;
 }
 
 // Every worktree with progress on this computer.

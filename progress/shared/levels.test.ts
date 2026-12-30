@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { reduceProgress } from "./dashboard.ts";
 import { eventSchema, type ProgressEvent } from "./events.ts";
-import { type AgentLink, type Board, placeTickets, ticketHoldings } from "./levels.ts";
+import { type AgentLink, type Board, headingOf, placeTickets, ticketHoldings } from "./levels.ts";
 import { buildTree, toFold, type Unit } from "./units.ts";
 
 const link = (parentId: string | null, role: string | null, workspaceId: string, more: Partial<AgentLink> = {}): AgentLink => ({
@@ -206,7 +206,13 @@ test("an unfinished task stays when the one it came from was finished in a remov
     on("/two", start("coord", "Pay button"), add("coord", "T01", "Pay button", 90), update("two", "T01", { owner: "two" })),
   ).map((board) => ({ ...board, removed: board.root === "/task" }));
   const { levels, tree } = treeOf("/main", "main", list);
-  assert.deepEqual(levels.tickets.map(({ board, owner, parent }) => [board, owner?.id, parent]), [["/main", "one", undefined], ["/two", "two", undefined]]);
+  assert.deepEqual(
+    levels.tickets.map(({ board, owner, parent }) => [board, owner?.id, parent]),
+    [
+      ["/main", "one", undefined],
+      ["/two", "two", undefined],
+    ],
+  );
   assert.deepEqual(outline(tree.units), ["Address form", "Pay button"]);
 });
 
@@ -249,4 +255,28 @@ test("agents recorded above each other make no loop of tickets", () => {
   const list = boards(on("/loop", start("x", "Loop"), add("x", "T01", "One", 30, { owner: "a" }), add("x", "T02", "Two", 30, { owner: "b" })));
   const { tickets } = placeTickets("/loop", "main", list, agents);
   assert.equal(tickets.filter((ticket) => ticket.parent).length, 1);
+});
+
+test("a board that stays drops the title of a run once only others' tasks are left on it", () => {
+  const first = on("/repos/main", start("coord", "Checkout"), add("one", "T01", "Address form", 90));
+  const other = on("/repos/main", add("user", "T02", "Certificates", 30), update("solo", "T02", { owner: "solo" }));
+  const over = on("/repos/main", update("one", "T01", { status: "done" }));
+  const titleOf = (more: Partial<Board>, ...parts: Array<ReturnType<typeof on>>) => headingOf({ ...boards(...parts)[0], ...more }, AGENTS).run?.title;
+  assert.equal(titleOf({}, first, other), "Checkout", "work of an agent below the one that started the run is left");
+  assert.equal(titleOf({}, first, other, over), "main");
+  assert.equal(titleOf({}, first, over), "Checkout", "all is done, and it was all this run's");
+  assert.equal(titleOf({ ofOneTask: true }, first, other, over), "Checkout");
+});
+
+const says = (by: string): Draft => ({ type: "ticker.set", by, text: "Now" });
+function tickerOf(agents: typeof AGENTS, ...more: Draft[]) {
+  const [board] = boards(on("/main", start("user", "Run"), add("user", "T01", "Pay button", 90, { owner: "two" }), ...more));
+  return headingOf(board, agents).ticker?.text;
+}
+
+test("the ticker goes once its agent is closed or has nothing left to do", () => {
+  assert.equal(tickerOf(AGENTS, says("two")), "Now", "it waits between turns with its ticket open");
+  assert.equal(tickerOf(AGENTS, says("two"), update("two", "T01", { status: "done" })), undefined);
+  assert.equal(tickerOf(AGENTS, says("one")), "Now", "in a turn, without a ticket here");
+  assert.equal(tickerOf(new Map([...AGENTS, ["two", link("coord", "worker", "two", { archived: true })]]), says("two")), undefined);
 });

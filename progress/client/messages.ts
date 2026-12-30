@@ -188,6 +188,9 @@ export interface ProgressMessages {
   waitingCount: (count: number) => string;
   questionsWaiting: (count: number) => string;
   headlineDone: (done: number, total: number, label: string) => string;
+  inProgressCount: (count: number) => string;
+  notStartedCount: (count: number) => string;
+  readClearedError: (reason: string) => string;
   questionChoices: (id: string) => string;
   raisedBy: (name: string) => string;
   ownAnswer: string;

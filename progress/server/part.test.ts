@@ -155,8 +155,7 @@ test("an unfinished task keeps the finished parts its agent opened; a user's ses
   assert.deepEqual(await left(), ["T03", "T06"]);
 });
 
-const listed = async (b: Awaited<ReturnType<typeof board>>) =>
-  [...(await b.run(undefined, ["show"])).matchAll(/^ {2}(T\d+) /gm)].map((match) => match[1]);
+const listed = async (b: Awaited<ReturnType<typeof board>>) => [...(await b.run(undefined, ["show"])).matchAll(/^ {2}(T\d+) /gm)].map((match) => match[1]);
 
 test("a task keeps what was finished any number of agents below it", async (t) => {
   record(...AGENTS, agent("helper", "one", "worker"));

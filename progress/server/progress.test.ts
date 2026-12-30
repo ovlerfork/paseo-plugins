@@ -12,7 +12,7 @@ import { promisify } from "node:util";
 import type { PluginHandlerContext } from "@getpaseo/plugin/server";
 import { runCli } from "./cli.ts";
 import { handleGetAttention, handleGetDashboard, handleListFolders, handleMarkPanelOpened, handleSetHistoryFolder } from "./dashboard.ts";
-import { clearFinished, markPanelOpened, readProgress } from "./progress-file.ts";
+import { clearFinished, countCleared, markPanelOpened, readCleared, readProgress } from "./progress-file.ts";
 import { formatMinutes, formatTimeOfDay, formatWorkDone } from "../shared/format.ts";
 import { headlineText, livenessOf, statusLineState, type Ticket } from "../shared/dashboard.ts";
 import { defaultLauncherPath, installLauncher, launcherStatus, paseoCommands } from "./launcher.ts";
@@ -2593,6 +2593,18 @@ test("finished tickets leave a shared run by themselves, and unfinished work sta
   assert.deepEqual([ids(dashboard.activity), ids(dashboard.deliverables), ids(dashboard.questions.open)], [["A2"], ["D2"], ["Q1"]]);
   assert.deepEqual(dashboard.issues, []);
   assert.match((await w.runAs("two", "ticket", "add", "Ticket 05", "--estimate", "30")).text, /^Added T05/, "a cleared id is not handed out again");
+});
+
+test("tickets cleared from a run are still counted and can be read, until one comes back", async (t) => {
+  const w = await sharedRun(t);
+  assert.deepEqual(await countCleared(w.store), { done: 1, skipped: 1 });
+  assert.match((await w.run("show", "--all")).text, /\n1 in progress, 2 done, 1 question waiting for you\n(?!.*% of estimated)/);
+  const cleared = await readCleared(w.store);
+  assert.deepEqual([ids(cleared.tickets), ids(cleared.activity), ids(cleared.deliverables)], [["T01", "T04"], ["A1"], ["D1"]]);
+  assert.equal(cleared.tickets[0].history.at(-1)!.note, "Shipped");
+  await w.runAs("one", "ticket", "restore", "T01");
+  assert.deepEqual(await countCleared(w.store), { done: 0, skipped: 1 });
+  assert.deepEqual(ids((await readCleared(w.store)).tickets), ["T04"]);
 });
 
 test("a cleared ticket's id still works, and reopening it brings it back whole, in its place", async (t) => {

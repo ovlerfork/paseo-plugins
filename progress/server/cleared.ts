@@ -173,6 +173,14 @@ export function clearText(text: string, events: ParsedLine[], clearedFiles: stri
   return { text: kept.join("\n"), lines: saved.map(({ line }) => `${lines[line - 1]}\n`).join(""), name };
 }
 
+// What is recorded of the run's cleared tickets: the cleared lines, then what
+// the run says about the same tickets now. One brought back and removed is
+// gone, though its cleared lines are still there.
+export function clearedEvents(saved: ParsedLine[], run: ParsedLine[]): ParsedLine[] {
+  const held = heldIdLines(run);
+  return [...saved, ...run.filter(({ line, event }) => event.type !== "run.start" && !held.has(line))];
+}
+
 // A cleared ticket's lines, as they were when it was last cleared.
 export function clearedTicketLines(events: ParsedLine[], id: string): ParsedLine[] {
   const own = linesByTicket(events).get(id) ?? [];

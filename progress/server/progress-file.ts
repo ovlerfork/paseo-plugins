@@ -5,11 +5,21 @@
 import { readdirSync, readFileSync } from "node:fs";
 import { access, readdir, readFile, stat } from "node:fs/promises";
 import { join } from "node:path";
-import { EMPTY_DASHBOARD, latestRun, parseProgress, reduceProgress, type Dashboard, type NextIds, type ParsedLine, type Ticket } from "../shared/dashboard.ts";
+import {
+  EMPTY_DASHBOARD,
+  latestRun,
+  parseProgress,
+  reduceProgress,
+  type Cleared,
+  type Dashboard,
+  type NextIds,
+  type ParsedLine,
+  type Ticket,
+} from "../shared/dashboard.ts";
 import { EVENT_VERSION, eventSchema, PANEL_OPENED_NAME, PROGRESS_FILE_NAME, type ProgressEvent } from "../shared/events.ts";
 import { isQuestionEvent, reduceQuestions, unsent, type Question } from "../shared/questions.ts";
 import { recordedIn, type Recorded } from "./agents.ts";
-import { CLEARED_NAME, clearedFileName, clearedTicketLines, clearText, heldIdLines, type PartOfOpenTask, withLinesBack } from "./cleared.ts";
+import { CLEARED_NAME, clearedEvents, clearedFileName, clearedTicketLines, clearText, heldIdLines, type PartOfOpenTask, withLinesBack } from "./cleared.ts";
 import { EARLIER_NAME, withoutEarlierRuns } from "./earlier.ts";
 import { withLock } from "./lock.ts";
 import { appendFileIn, makeFolder, writeFileIn } from "./system.ts";
@@ -36,7 +46,7 @@ export interface ClearedTickets {
   bringBack(id: string): Ticket | undefined;
 }
 
-// The parsed file per folder, kept until its size or change time moves. The
+// Each parsed file, kept until its size or change time moves. The
 // panel and pills read it every few seconds.
 const parsedFiles = new Map<string, { size: number; mtimeMs: number; ctimeMs: number; parsed: ReturnType<typeof parseProgress> }>();
 // Replaced file snapshots and their derived data can be collected together.
@@ -60,6 +70,39 @@ export async function readProgress(directory: string, now = new Date()): Promise
     dashboards.set(parsed, cached);
   }
   return { configured: true, dashboard: cached.dashboard, panelOpened };
+}
+
+const clearedDashboards = new WeakMap<ReturnType<typeof parseProgress>, { beside: ReturnType<typeof parseProgress>; dashboard: Dashboard }>();
+
+// The finished tickets that were cleared from the run, with what is recorded on them.
+export async function readCleared(directory: string): Promise<Dashboard> {
+  const parsed = await readParsed(directory);
+  const run = latestRun(parsed?.events ?? []);
+  const saved = await readParsed(directory, clearedFileName(run.map(({ event }) => event)));
+  if (!parsed || !saved) return EMPTY_DASHBOARD;
+  const cached = clearedDashboards.get(saved);
+  if (cached?.beside === parsed) return cached.dashboard;
+  const now = new Date();
+  const here = new Set(reduceProgress({ events: run, issues: [] }, now).dashboard.tickets.map(({ id }) => id));
+  const { dashboard } = reduceProgress({ events: clearedEvents(saved.events, run), issues: [] }, now);
+  const tickets = dashboard.tickets.filter(({ id }) => !here.has(id));
+  const ids = new Set(tickets.map(({ id }) => id));
+  const onThem = ({ ticketId }: { ticketId?: string }) => ticketId !== undefined && ids.has(ticketId);
+  const cut: Dashboard = {
+    ...EMPTY_DASHBOARD,
+    tickets,
+    questions: { open: [], answered: dashboard.questions.answered.filter(onThem) },
+    deliverables: dashboard.deliverables.filter(onThem),
+    activity: dashboard.activity.filter(onThem),
+  };
+  clearedDashboards.set(saved, { beside: parsed, dashboard: cut });
+  return cut;
+}
+
+export async function countCleared(directory: string): Promise<Cleared> {
+  const { tickets } = await readCleared(directory);
+  const done = tickets.filter(({ status }) => status === "done").length;
+  return { done, skipped: tickets.length - done };
 }
 
 // The events of the run the dashboard shows, which say who wrote what.
@@ -121,22 +164,15 @@ export async function appendProgress<T>(
     const run = latestRun(parsed.events);
     const events = run.map(({ event }) => event);
     const back: ProgressEvent[] = [];
-    let clearedEvents: ParsedLine[] | undefined;
-    // The cleared lines, then what the run says about the same tickets now: one
-    // brought back and removed is gone, though its cleared lines are still there.
-    const readCleared = () => {
-      if (clearedEvents) return clearedEvents;
-      const held = heldIdLines(run);
-      const saved = parseProgress(readBesideSync(directory, clearedFileName(events))).events;
-      return (clearedEvents = [...saved, ...run.filter(({ line, event }) => event.type !== "run.start" && !held.has(line))]);
-    };
+    let ofCleared: ParsedLine[] | undefined;
+    const readOfCleared = () => (ofCleared ??= clearedEvents(parseProgress(readBesideSync(directory, clearedFileName(events))).events, run));
     const cleared: ClearedTickets = {
       ids() {
-        const { tickets } = reduceProgress({ events: readCleared(), issues: [] }, now()).dashboard;
+        const { tickets } = reduceProgress({ events: readOfCleared(), issues: [] }, now()).dashboard;
         return tickets.map(({ id }) => id).filter((id) => !dashboard.tickets.some((ticket) => ticket.id === id));
       },
       bringBack(id) {
-        const lines = clearedTicketLines(readCleared(), id);
+        const lines = clearedTicketLines(readOfCleared(), id);
         const [ticket] = reduceProgress({ events: lines, issues: [] }, now()).dashboard.tickets;
         if (!ticket) return undefined;
         back.push(...lines.map(({ event }) => event));
@@ -230,9 +266,9 @@ export async function markPanelOpened(directory: string): Promise<void> {
   await writeFileIn(directory, PANEL_OPENED_NAME, "");
 }
 
-async function readText(directory: string): Promise<string | null> {
+async function readText(directory: string, name = PROGRESS_FILE_NAME): Promise<string | null> {
   try {
-    return await readFile(join(directory, PROGRESS_FILE_NAME), "utf8");
+    return await readFile(join(directory, name), "utf8");
   } catch (error) {
     if ((error as NodeJS.ErrnoException).code === "ENOENT") return null;
     throw error;
@@ -261,25 +297,26 @@ function readAsideSync(directory: string, kind: "question." | "agent.record"): P
   });
 }
 
-async function readParsed(directory: string): Promise<ReturnType<typeof parseProgress> | null> {
-  const info = await stat(join(directory, PROGRESS_FILE_NAME)).catch((error: NodeJS.ErrnoException) => {
+async function readParsed(directory: string, name = PROGRESS_FILE_NAME): Promise<ReturnType<typeof parseProgress> | null> {
+  const file = join(directory, name);
+  const info = await stat(file).catch((error: NodeJS.ErrnoException) => {
     if (error.code === "ENOENT") return null;
     throw error;
   });
   if (!info) {
-    parsedFiles.delete(directory);
+    parsedFiles.delete(file);
     return null;
   }
-  const cached = parsedFiles.get(directory);
+  const cached = parsedFiles.get(file);
   if (cached && cached.size === info.size && cached.mtimeMs === info.mtimeMs && cached.ctimeMs === info.ctimeMs) return cached.parsed;
   // Stat before reading: if the file grows in between, the next stat won't match and it's read again.
-  const text = await readText(directory);
+  const text = await readText(directory, name);
   if (text === null) {
-    parsedFiles.delete(directory);
+    parsedFiles.delete(file);
     return null;
   }
   const parsed = parseProgress(text);
-  parsedFiles.set(directory, { size: info.size, mtimeMs: info.mtimeMs, ctimeMs: info.ctimeMs, parsed });
+  parsedFiles.set(file, { size: info.size, mtimeMs: info.mtimeMs, ctimeMs: info.ctimeMs, parsed });
   return parsed;
 }
 

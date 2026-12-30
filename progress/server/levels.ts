@@ -3,7 +3,7 @@ import { isSettled, type Dashboard } from "../shared/dashboard.ts";
 import { NO_LEVELS, onOpenTask, placeTickets, type Board, type Levels } from "../shared/levels.ts";
 import { type AgentRecord, readAgents, type Recorded } from "./agents.ts";
 import { readProgress, readRecorded, readRun } from "./progress-file.ts";
-import { type BoardFolder, boardsRemovedSince, listBoards } from "./store.ts";
+import { type BoardFolder, boardsRemovedSince, isLinkedWorktree, listBoards } from "./store.ts";
 
 type RecordedBoard = Board & { recorded: Recorded };
 
@@ -43,6 +43,8 @@ export async function withAgents(folders: BoardFolder[]): Promise<AllBoards> {
       root,
       directory,
       removed,
+      // Only worktrees are removed with their task.
+      ofOneTask: removed || isLinkedWorktree(root),
       dashboard: (await readProgress(directory)).dashboard,
       events: await readRun(directory),
       recorded: await readRecorded(directory),
@@ -55,7 +57,13 @@ export async function readLevels(root: string, workspaceId: string, own: { direc
   const { boards, agents } = await readBoards();
   const others = boards.filter(({ directory, removed }) => directory !== own.directory && !removed);
   const shown: RecordedBoard[] = [
-    { root, dashboard: own.dashboard, events: await readRun(own.directory), recorded: await readRecorded(own.directory) },
+    {
+      root,
+      ofOneTask: isLinkedWorktree(root),
+      dashboard: own.dashboard,
+      events: await readRun(own.directory),
+      recorded: await readRecorded(own.directory),
+    },
     ...others,
   ];
   // A board whose folder doesn't say which worktree it is for isn't listed.

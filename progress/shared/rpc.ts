@@ -1,6 +1,6 @@
 import { defineRpc, defineSubscription } from "@getpaseo/plugin";
 import { z } from "zod";
-import type { Dashboard } from "./dashboard.ts";
+import type { Cleared, Dashboard } from "./dashboard.ts";
 import type { Levels } from "./levels.ts";
 import type { Question } from "./questions.ts";
 import type { WhatsNew } from "./whats-new.ts";
@@ -11,11 +11,13 @@ import type { WhatsNew } from "./whats-new.ts";
 // `file`: where the progress file is, for people. `savedTo`: the repo folder
 // each run is saved to, or null when history stays on this computer.
 // `inRepo`: saving history needs a git repo to keep the choice in.
+// `cleared`: how many finished tickets were cleared from the run.
 // `levels`: which ticket is a part of which, with those of other worktrees.
 // `version` changes whenever anything else in the result does.
 export type DashboardResult = {
   configured: boolean;
   dashboard: Dashboard;
+  cleared: Cleared;
   levels: Levels;
   panelOpened: boolean;
   file: string;
@@ -34,6 +36,14 @@ export const getDashboard = defineRpc({
     since: z.string().optional(),
   }),
   output: z.custom<DashboardResult | { unchanged: true; version: string }>(),
+});
+
+// The finished tickets that were cleared from the run, with what is recorded on
+// them. They are read when the user opens the list: a long run has hundreds.
+export const getCleared = defineRpc({
+  name: "progress.cleared",
+  input: z.object({ workspaceDirectory: z.string().min(1) }),
+  output: z.custom<Dashboard>(),
 });
 
 // `questions` and `stuck` count what the workspace's panel shows, the tasks in other worktrees included.

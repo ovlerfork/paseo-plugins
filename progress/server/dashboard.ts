@@ -6,7 +6,7 @@ import { PROGRESS_FILE_NAME } from "../shared/events.ts";
 import type { AttentionResult, DashboardResult, RunState } from "../shared/rpc.ts";
 import { forUser } from "../shared/units.ts";
 import { readLevels } from "./levels.ts";
-import { markPanelOpened, readProgress } from "./progress-file.ts";
+import { countCleared, markPanelOpened, readCleared, readProgress } from "./progress-file.ts";
 import { findRoot } from "./paths.ts";
 import { findStore, historyFolder, inGitRepo, listFolders, setHistoryFolder } from "./store.ts";
 
@@ -25,12 +25,12 @@ export async function handleGetDashboard(
 ): Promise<DashboardResult | { unchanged: true; version: string }> {
   const root = findRoot(input.workspaceDirectory);
   const store = await findStore(root);
-  const result = await readProgress(store.directory);
+  const result = { ...(await readProgress(store.directory)), cleared: await countCleared(store.directory) };
   const file = join(store.shown, PROGRESS_FILE_NAME);
   const savedTo = await historyFolder(root);
   const inRepo = await inGitRepo(root);
   const levels = await readLevels(root, input.workspaceId, { directory: store.directory, dashboard: result.dashboard });
-  const key = JSON.stringify([result.panelOpened, file, savedTo, inRepo, levels]);
+  const key = JSON.stringify([result.panelOpened, result.cleared, file, savedTo, inRepo, levels]);
   let cached = versions.get(result.dashboard);
   if (!cached || cached.key !== key) {
     cached = {
@@ -42,7 +42,13 @@ export async function handleGetDashboard(
     versions.set(result.dashboard, cached);
   }
   const { version } = cached;
-  return input.since === version ? { unchanged: true, version } : { ...result, levels, file, savedTo, inRepo, root, version };
+  if (input.since === version) return { unchanged: true, version };
+  const dashboard = levels.heading ? { ...result.dashboard, ...levels.heading } : result.dashboard;
+  return { ...result, dashboard, levels, file, savedTo, inRepo, root, version };
+}
+
+export async function handleGetCleared(input: { workspaceDirectory: string }, _context: PluginHandlerContext): Promise<Dashboard> {
+  return readCleared((await findStore(findRoot(input.workspaceDirectory))).directory);
 }
 
 // Just what a message-box pill needs, so polling every workspace stays small.

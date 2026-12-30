@@ -1,5 +1,6 @@
 import { type PluginWorkspacePanelProps, useRpc, useWorkspace } from "@getpaseo/plugin/client";
 import { Icon } from "@getpaseo/plugin/client/ui";
+import { ClearedTickets } from "./cleared";
 import { DeliverablesList } from "./deliverables";
 import { LauncherBanner, SkillBanner, useToolsState } from "./launcher";
 import { WhatsNewBanner } from "./whats-new";
@@ -12,7 +13,17 @@ import { raised } from "./surfaces";
 import { unbroken, useNow, When } from "./when";
 import React, { useEffect, useMemo, useRef, useState } from "react";
 import { ActivityIndicator, Animated, Platform, ScrollView, Text, View } from "react-native";
-import { livenessOf, statusLineState, type Dashboard, type FileIssue, type Liveness, type ProgressSegment, type StuckItem } from "../shared/dashboard";
+import {
+  type Cleared,
+  livenessOf,
+  standing,
+  statusLineState,
+  type Dashboard,
+  type FileIssue,
+  type Liveness,
+  type ProgressSegment,
+  type StuckItem,
+} from "../shared/dashboard";
 import type { Levels } from "../shared/levels";
 import { unsent } from "../shared/questions";
 import { buildTree, findUnit, lineCount } from "../shared/units";
@@ -80,7 +91,9 @@ function WorkspaceProgress({ theme, workspaceId, host, layout, navigation, openS
             key={result.dashboard.run?.startedAt ?? "none"}
             colors={colors}
             openSettings={openSettings}
+            hostId={host.id}
             dashboard={result.dashboard}
+            cleared={result.cleared}
             levels={result.levels}
             agentRunning={agentRunning}
             compact={layout.compact}
@@ -192,7 +205,9 @@ const WIDE_MIN = 760;
 
 function DashboardView({
   colors,
+  hostId,
   dashboard,
+  cleared,
   levels,
   agentRunning,
   compact,
@@ -204,7 +219,9 @@ function DashboardView({
 }: {
   openSettings(): void;
   colors: Colors;
+  hostId: string;
   dashboard: Dashboard;
+  cleared: Cleared;
   levels: Levels;
   agentRunning: boolean;
   compact: boolean;
@@ -215,7 +232,9 @@ function DashboardView({
 }) {
   const { messages: m, locale } = useProgressLanguage();
   const tree = useMemo(() => buildTree(workspaceDirectory, dashboard, levels), [workspaceDirectory, dashboard, levels]);
-  const headline = clientHeadline(locale, tree, dashboard.run?.itemLabel);
+  const headline = clientHeadline(locale, tree, dashboard.run?.itemLabel, cleared);
+  // Once finished tickets were cleared, those left are no measure of the work.
+  const showsShare = tree.progress.totalMin > 0 && !standing(dashboard.tickets, cleared);
   const now = useNow(15_000);
   const lines = tree.log.length + lineCount(tree.units);
   const boards = [{ root: workspaceDirectory, dashboard }, ...levels.boards];
@@ -318,8 +337,8 @@ function DashboardView({
       <Presence show={Boolean(dashboard.issues.length)} order={1}>
         {dashboard.issues.length ? <IssuesNotice colors={colors} issues={dashboard.issues} file={file} /> : null}
       </Presence>
-      <Presence show={Boolean(tree.progress.totalMin > 0)} order={2}>
-        {tree.progress.totalMin > 0 ? <ProgressBar colors={colors} progress={tree.progress} liveness={liveness} /> : null}
+      <Presence show={showsShare} order={2}>
+        {showsShare ? <ProgressBar colors={colors} progress={tree.progress} liveness={liveness} /> : null}
       </Presence>
       <View
         onLayout={(event) => setWide(event.nativeEvent.layout.width >= WIDE_MIN)}
@@ -362,6 +381,16 @@ function DashboardView({
               ) : (
                 <UnitList colors={colors} units={tree.units} workspaceId={workspaceId} workspaceRunning={agentRunning} now={now} onOpen={setOpenTicket} />
               )}
+              <ClearedTickets
+                colors={colors}
+                hostId={hostId}
+                workspaceId={workspaceId}
+                workspaceDirectory={workspaceDirectory}
+                cleared={cleared}
+                compact={compact}
+                navigation={navigation}
+                now={now}
+              />
               <TicketDialogs
                 colors={colors}
                 openKey={openTicket}

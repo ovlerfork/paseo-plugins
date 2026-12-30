@@ -1,5 +1,5 @@
-import type { Dashboard } from "./dashboard.ts";
-import { headlineText, shortTitle } from "./dashboard.ts";
+import type { Cleared, Dashboard } from "./dashboard.ts";
+import { headlineText, NOTHING_CLEARED, shortTitle, standing } from "./dashboard.ts";
 import { formatAgo, formatClock, formatMinutes, formatWorkDone, minutesSince } from "./format.ts";
 import type { QuestionState } from "./question-modes.ts";
 
@@ -12,13 +12,18 @@ const QUESTION_STATE: Record<QuestionState, string> = {
 
 // The dashboard as plain text, so an agent can check what the user sees.
 // `leftOut` counts the tickets of others that `dashboard` was cut down by.
-export function dashboardText(dashboard: Dashboard, nowMs: number, leftOut = 0): string {
+export function dashboardText(dashboard: Dashboard, nowMs: number, leftOut = 0, cleared: Cleared = NOTHING_CLEARED): string {
   if (!dashboard.run && !dashboard.tickets.length && !leftOut) return 'No run yet. Start one with: paseo-progress start "<title>"';
   const lines: string[] = [];
   const when = (iso: string) => `${formatClock(iso)} (${formatAgo(iso, nowMs)})`;
   lines.push(dashboard.run?.title ?? "Progress");
   if (dashboard.run?.subtitle) lines.push(dashboard.run.subtitle);
-  lines.push(headlineText(dashboard));
+  const counts = standing(dashboard.tickets, cleared);
+  if (counts) {
+    const { working, notStarted, done } = counts;
+    const parts = [working && `${working} in progress`, notStarted && `${notStarted} not started`, done && `${done} done`];
+    lines.push([...parts.filter(Boolean), ...dashboard.headline.slice(1).map(({ text }) => text)].join(", "));
+  } else lines.push(headlineText(dashboard));
   if (dashboard.run?.finished) {
     lines.push(`Finished ${when(dashboard.run.finished.at)}: ${dashboard.run.finished.outcome}`);
     lines.push(`This run is closed. Start new work with: paseo-progress start "<title>"`);
@@ -26,7 +31,7 @@ export function dashboardText(dashboard: Dashboard, nowMs: number, leftOut = 0):
   if (dashboard.ticker) lines.push(`Now: ${dashboard.ticker.text}`);
   if (dashboard.updatedAt) lines.push(`Last updated ${when(dashboard.updatedAt)}`);
   if (dashboard.stale && dashboard.updatedAt) lines.push(`POSSIBLY STALE: no update for ${formatMinutes(minutesSince(dashboard.updatedAt, nowMs))}.`);
-  if (dashboard.progress.totalMin) {
+  if (dashboard.progress.totalMin && !counts) {
     lines.push(
       `${dashboard.progress.percent}% of estimated work done, ${dashboard.progress.tookMin !== undefined ? "took " : ""}${formatWorkDone(dashboard.progress.doneMin, dashboard.progress.totalMin, dashboard.progress.tookMin)}`,
     );

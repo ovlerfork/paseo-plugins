@@ -1,8 +1,8 @@
-import type { HeadlinePart } from "../shared/dashboard";
+import { type Cleared, type HeadlinePart, NOTHING_CLEARED, standing } from "../shared/dashboard";
 import { answerLabel } from "../shared/questions";
 import type { LanguagePreference } from "../shared/settings";
 import type { TimelineLabel } from "../shared/ticket-story";
-import type { LogLine, Tree } from "../shared/units";
+import { isFinished, type LogLine, type Tree } from "../shared/units";
 import type { ProgressMessages } from "./messages";
 import { messages as en } from "./locales/en";
 import { messages as zhCN } from "./locales/zh-CN";
@@ -67,13 +67,37 @@ export function formatClientAgo(locale: ProgressLocale, iso: string, nowMs: numb
   return minutes < 1 ? m.justNow : m.ago(formatClientMinutes(locale, minutes));
 }
 
-export function clientHeadline(locale: ProgressLocale, tree: Pick<Tree, "done" | "total" | "questions" | "stuck">, itemLabel = "Ticket"): HeadlinePart[] {
+export function clientHeadline(
+  locale: ProgressLocale,
+  tree: Pick<Tree, "units" | "done" | "total" | "questions" | "stuck">,
+  itemLabel = "Ticket",
+  cleared: Cleared = NOTHING_CLEARED,
+): HeadlinePart[] {
   const m = messagesFor(locale);
-  const parts: HeadlinePart[] = [{ text: m.headlineDone(tree.done, tree.total, itemLabel), tone: "normal" }];
+  const parts: HeadlinePart[] = standingTexts(m, tree, cleared)?.map((text) => ({ text, tone: "normal" })) ?? [
+    { text: m.headlineDone(tree.done, tree.total, itemLabel), tone: "normal" },
+  ];
   if (tree.questions) parts.push({ text: m.questionsWaiting(tree.questions), tone: "normal" });
   const stuck = tree.stuck.live.length;
   if (stuck) parts.push({ text: m.stuckCount(stuck), tone: "danger" });
   return parts;
+}
+
+// Counts the rows of the list below. What closed agents left open is not in progress.
+function standingTexts(m: ProgressMessages, { units }: Pick<Tree, "units">, cleared: Cleared): string[] | undefined {
+  const left = units.filter((unit) => unit.abandoned && !isFinished(unit));
+  const counts = standing(
+    units.filter((unit) => !left.includes(unit)).map(({ ticket }) => ticket),
+    cleared,
+  );
+  if (!counts) return undefined;
+  const { working, notStarted, done } = counts;
+  return [
+    working ? m.inProgressCount(working) : "",
+    notStarted ? m.notStartedCount(notStarted) : "",
+    left.length ? m.leftOpen(left.length) : "",
+    done ? m.doneCount(done) : "",
+  ].filter(Boolean);
 }
 
 export function logLineText(m: ProgressMessages, line: LogLine): string {

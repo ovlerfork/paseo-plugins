@@ -21,6 +21,9 @@ export interface Board {
   events: ProgressEvent[];
   // Its worktree is removed: it only adds to a task on another board.
   removed?: boolean;
+  // It is for a git worktree, which is made for one task. The board of a
+  // repository's main checkout stays while tasks come and go.
+  ofOneTask?: boolean;
 }
 
 // Every board counts its tickets from T01, so an id says nothing without its board.
@@ -42,6 +45,8 @@ export interface PlacedTicket {
 
 // What the panel gets beside its own board.
 export interface Levels {
+  // What this board's panel has at the top now. Null when nothing is known of the agents.
+  heading: Heading | null;
   // Other boards with tickets that belong here, cut down to those tickets.
   boards: Array<{ root: string; dashboard: Dashboard }>;
   // Every ticket shown, this board's own included.
@@ -51,7 +56,7 @@ export interface Levels {
   untagged: Record<string, string>;
 }
 
-export const NO_LEVELS: Levels = { boards: [], tickets: [], untagged: {} };
+export const NO_LEVELS: Levels = { heading: null, boards: [], tickets: [], untagged: {} };
 
 interface Holding {
   owner?: string;
@@ -117,6 +122,36 @@ export function onOpenTask(boards: Board[], agents: Agents): (agent: string | un
   return (agent) => [...upFrom(agent, agents)].some((id) => working.has(id));
 }
 
+type Heading = Pick<Dashboard, "run" | "ticker">;
+
+// A board's run and ticker as they still hold. The title names the work of the
+// agent that started the run. On a board that stays, others go on with tasks of
+// their own: once nothing listed is from that agent or one below it, the
+// folder's name stands there instead, and the run's word for a ticket goes too.
+// The ticker is what its agent does right now, so it goes when that agent is
+// closed, or has no unfinished ticket and is not in a turn.
+export function headingOf({ root, dashboard: { run, ticker, tickets }, events, ofOneTask }: Board, agents: Agents): Heading {
+  const open = tickets.filter((ticket) => !isSettled(ticket));
+  const starter = events.find((event) => event.type === "run.start")?.by;
+  const openers = new Map(events.flatMap((event) => (event.type === "ticket.add" ? [[event.id, event.by] as const] : [])));
+  const listed = open.length ? open : tickets;
+  const named =
+    ofOneTask ||
+    run?.finished ||
+    !starter ||
+    !agents.has(starter) ||
+    !listed.length ||
+    listed.some(({ id }) => !openers.get(id) || [...upFrom(openers.get(id), agents)].includes(starter));
+  const teller = agents.get(ticker?.by ?? "");
+  const holdings = ticketHoldings(events, agents);
+  const isOn = (id: string) => holdings.get(id)?.owner === ticker?.by || holdings.get(id)?.writers.has(ticker!.by!);
+  const tells = !teller || (!teller.archived && (teller.running || open.some(({ id }) => isOn(id))));
+  return {
+    run: run && !named ? { ...run, title: root.split(/[\\/]/).at(-1)!, subtitle: undefined, itemLabel: "Ticket" } : run,
+    ticker: tells ? ticker : null,
+  };
+}
+
 interface Candidate extends Holding {
   key: string;
   root: string;
@@ -145,9 +180,14 @@ export function placeTickets(root: string, workspaceId: string, boards: Board[],
   const removed = new Set(near.flatMap(({ key, root: board }) => (gone.has(board) ? [key] : [])));
   const underOne = (key: string): boolean => parents.has(key) && (!removed.has(parents.get(key)!) || underOne(parents.get(key)!));
   const alone = new Set([...removed].filter((key) => !underOne(key)));
-  if (alone.size) ({ taskOf, parents } = arrange(near.filter(({ key }) => !alone.has(key)), agents));
+  if (alone.size)
+    ({ taskOf, parents } = arrange(
+      near.filter(({ key }) => !alone.has(key)),
+      agents,
+    ));
 
-  const start = boards.find((board) => board.root === root)?.dashboard.run?.startedAt;
+  const own = boards.find((board) => board.root === root);
+  const start = own?.dashboard.run?.startedAt;
   const topOf = (key: string): string => (parents.has(key) ? topOf(parents.get(key)!) : key);
   const current = new Set(
     near.flatMap(({ key, root: board, ticket }) => (board === root || !start || !isSettled(ticket) || ticket.statusSince >= start ? [topOf(key)] : [])),
@@ -170,9 +210,13 @@ export function placeTickets(root: string, workspaceId: string, boards: Board[],
     }
   }
   return {
-    boards: boards.flatMap(({ root: board, dashboard }) => {
+    heading: own ? headingOf(own, agents) : null,
+    boards: boards.flatMap((entry) => {
+      const { root: board, dashboard } = entry;
       if (board === root) return [];
-      const cut = cutTo(dashboard, (kind, id, ticketId) => (ticketId ? keys.has(onBoard(board, ticketId)) : `${kind} ${onBoard(board, id)}` in untagged));
+      const cut = cutTo({ ...dashboard, ...headingOf(entry, agents) }, (kind, id, ticketId) =>
+        ticketId ? keys.has(onBoard(board, ticketId)) : `${kind} ${onBoard(board, id)}` in untagged,
+      );
       return cut ? [{ root: board, dashboard: cut }] : [];
     }),
     tickets: shown.map(({ key, root: board, ticket, owner, writers }) => {
