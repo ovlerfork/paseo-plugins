@@ -435,6 +435,12 @@ function lastTicketUpdate(ticket: Ticket, activity: Activity[]): number {
   );
 }
 
+// Whether its agent said that it waits and for what, in a note since the stage
+// became Waiting. An older note is about something else.
+function saysWhatItWaitsFor({ stage, stageSince, history }: Ticket): boolean {
+  return stage?.toLowerCase() === "waiting" && history.some(({ at, note }) => note && at >= stageSince!);
+}
+
 function stuckItems(
   tickets: Ticket[],
   activity: Activity[],
@@ -446,7 +452,7 @@ function stuckItems(
     // Blocked only on another ticket in the run is waiting, not stuck.
     if (ticket.status === "blocked" && !ticket.waitingFor) {
       items.push({ kind: "blocked", key: `blocked:${ticket.id}`, ticketId: ticket.id, title: ticket.title, since: ticket.statusSince, note: ticket.note });
-    } else if (ticket.status === "working") {
+    } else if (ticket.status === "working" && !saysWhatItWaitsFor(ticket)) {
       // Any sign of work resets the clock: a status, stage or note change, or activity tagged to the ticket.
       const lastUpdate = lastTicketUpdate(ticket, activity);
       // Overdue once more than the estimate has passed, so a millisecond after it.

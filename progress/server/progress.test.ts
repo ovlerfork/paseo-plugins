@@ -918,6 +918,24 @@ test("a stage change, note or tagged activity restarts a working ticket's stuck 
   );
 });
 
+test("a ticket whose note says what it waits for is not stuck past its estimate", async (t) => {
+  const w = await worktree(t);
+  await w.run("start", "Run");
+  await w.run("ticket", "add", "Ticket 01", "--estimate", "10", "--status", "working");
+  await w.run("ticket", "update", "T01", "--note", "Half done");
+  w.at(1);
+  await w.run("ticket", "update", "T01", "--stage", "Waiting");
+  const stuckAt = async (minute: number) => (await w.dashboard(minute)).dashboard.stuck.map(({ kind }) => kind);
+  assert.deepEqual(await stuckAt(60), ["overdue"], "the note is from before it waited");
+  w.at(2);
+  await w.run("ticket", "update", "T01", "--note", "The cluster is down until someone starts it");
+  assert.deepEqual(await stuckAt(60), []);
+  assert.doesNotMatch((await w.run("show")).text, /stuck/i);
+  w.at(3);
+  await w.run("ticket", "update", "T01", "--stage", "Build");
+  assert.deepEqual(await stuckAt(60), ["overdue"], "it no longer waits");
+});
+
 test("blocked tickets and flagged blockers are stuck until cleared", async (t) => {
   const w = await screenshotRun(t);
   w.at(3);
