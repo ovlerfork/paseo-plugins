@@ -111,6 +111,13 @@ export async function readRun(directory: string): Promise<ProgressEvent[]> {
   return latestRun(parsed?.events ?? []).map(({ event }) => event);
 }
 
+// The same with the lines of the tickets that were cleared from it.
+export async function readRunWithCleared(directory: string): Promise<ProgressEvent[]> {
+  const run = latestRun((await readParsed(directory))?.events ?? []);
+  const saved = await readParsed(directory, clearedFileName(run.map(({ event }) => event)));
+  return clearedEvents(saved?.events ?? [], run).map(({ event }) => event);
+}
+
 // What the file says of agents.
 export async function readRecorded(directory: string): Promise<Recorded> {
   const parsed = await readParsed(directory);

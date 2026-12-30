@@ -28,6 +28,7 @@ import { dashboardText } from "../shared/show.ts";
 import { dashboardPart } from "../shared/part.ts";
 import { agentRecords, partOf, recordedIn, type Recorded } from "./agents.ts";
 import { alreadyAnswered, askedBefore, boardOf, findAnswered, waitingAgents } from "./project-questions.ts";
+import { findTickets, notYours } from "./whose.ts";
 import { afterAnswer, choiceOf, isAsRecommended, recipientsOf } from "../shared/questions.ts";
 import { formatMinutes } from "../shared/format.ts";
 import { imageMimeType } from "../shared/attachments.ts";
@@ -195,6 +196,9 @@ function clearTicker() {
   return { event: { type: "ticker.clear" as const }, message: "Ticker cleared" };
 }
 
+const ANYWAY =
+  "A ticket of an agent you have nothing to do with is not changed: ids start at T01 on every board, so you may be in the wrong folder. The answer says where yours is. --anyway changes it all the same.";
+
 const commands: Record<string, Command> = {
   start: {
     usage: `start "<title>" [--subtitle <text>] [--item-label <word>]`,
@@ -252,9 +256,10 @@ const commands: Record<string, Command> = {
     },
   },
   "ticket update": {
-    usage: `ticket update <id> [--owner <agent id>] [--status <status>] [--stage <name>] [--title <text>] [--estimate <minutes>] [--note <text>] [--waits-for <id>] [--source <path or http(s) URL>[=<label>]]`,
-    summary: `Change a ticket. Statuses: ${TICKET_STATUSES.join(", ")}. --stage names the step in progress, like Build or Fixes ("" clears it). --waits-for names a ticket it can't start before ("" clears it); waiting is not stuck, so don't mark it blocked for that. --source is where the ticket is written up ("" clears it).`,
+    usage: `ticket update <id> [--owner <agent id>] [--status <status>] [--stage <name>] [--title <text>] [--estimate <minutes>] [--note <text>] [--waits-for <id>] [--source <path or http(s) URL>[=<label>]] [--anyway]`,
+    summary: `Change a ticket. Statuses: ${TICKET_STATUSES.join(", ")}. --stage names the step in progress, like Build or Fixes ("" clears it). --waits-for names a ticket it can't start before ("" clears it); waiting is not stuck, so don't mark it blocked for that. --source is where the ticket is written up ("" clears it). ${ANYWAY}`,
     options: {
+      anyway: { type: "boolean" },
       status: { type: "string" },
       stage: { type: "string" },
       title: { type: "string" },
@@ -293,8 +298,9 @@ const commands: Record<string, Command> = {
     },
   },
   "ticket remove": {
-    usage: `ticket remove <id>`,
-    summary: "Remove a ticket from the dashboard.",
+    usage: `ticket remove <id> [--anyway]`,
+    summary: `Remove a ticket from the dashboard. ${ANYWAY}`,
+    options: { anyway: { type: "boolean" } },
     run({ positionals, state }) {
       const ticket = existingTicket(state, positionals[0]);
       return { event: { type: "ticket.remove", id: ticket.id }, message: `Removed ${ticket.id}: ${ticket.title}` };
@@ -573,6 +579,9 @@ const SHOW_SUMMARY =
 const FIND_USAGE = `question find "<words>"`;
 const FIND_SUMMARY =
   "Print the questions with these words that the user has answered in this project, in any worktree and run, with the user's words. The closest come first.";
+const TICKET_FIND_USAGE = "ticket find <id>";
+const TICKET_FIND_SUMMARY =
+  'Print the tickets with this id that you can mean, one per line: "mine", "above" (of an agent above you) or "other", the worktree of its board, and its title, with tabs between. The one on this board comes first, then those of yours on other boards. For scripts.';
 const WAITING_SUMMARY = "Print the ids of the agents that wait for an answer from the user, one per line, across every worktree on this computer. For scripts.";
 const INSTALL_SUMMARY =
   "Write the paseo-progress launcher (default ~/.local/bin/paseo-progress). It runs this command from whichever copy of the plugin Paseo is running.";
@@ -623,6 +632,8 @@ function help(): string {
     `      ${SHOW_SUMMARY}`,
     `  ${FIND_USAGE}`,
     `      ${FIND_SUMMARY}`,
+    `  ${TICKET_FIND_USAGE}`,
+    `      ${TICKET_FIND_SUMMARY}`,
     `  question waiting`,
     `      ${WAITING_SUMMARY}`,
     `  install-launcher [path]`,
@@ -662,6 +673,15 @@ export async function runCli(argv: string[], options: CliOptions): Promise<numbe
     out(asksHow ? `Usage: ${USAGE_NAME} ${FIND_USAGE}\n\n${FIND_SUMMARY}` : await findAnswered(root, findStore(root).directory, words.join(" ")));
     return 0;
   }
+  if (first === "ticket" && second === "find") {
+    const id = argv[2];
+    const asksHow = !id || id.startsWith("-");
+    const root = progressRoot(options.cwd, options.agentCwd);
+    out(
+      asksHow ? `Usage: ${USAGE_NAME} ${TICKET_FIND_USAGE}\n\n${TICKET_FIND_SUMMARY}` : (await findTickets(root, id.toUpperCase(), options.agentId)).join("\n"),
+    );
+    return 0;
+  }
   const twoWord = commands[`${first} ${second}`];
   const command = twoWord ?? commands[first];
   if (!command) {
@@ -692,6 +712,15 @@ export async function runCli(argv: string[], options: CliOptions): Promise<numbe
       const before = await askedBefore(root, store.directory, options.agentId, asking);
       if (before) {
         out(`Not asked yet.\n${before}\nIf none of them settles it, ask again with --new.`);
+        return 1;
+      }
+    }
+    const changesTicket = command === commands["ticket update"] || command === commands["ticket remove"];
+    const named = parsed.positionals[0]?.trim().toUpperCase();
+    if (changesTicket && named && !parsed.values.anyway && !(options.agentId && parsed.values.owner === options.agentId)) {
+      const refusal = await notYours(root, named, options.agentId);
+      if (refusal) {
+        out(refusal);
         return 1;
       }
     }

@@ -66,7 +66,7 @@ interface Holding {
 }
 
 // An agent and those above it, nearest first.
-function* upFrom(id: string | null | undefined, agents: Agents): Generator<string> {
+export function* upFrom(id: string | null | undefined, agents: Agents): Generator<string> {
   const passed = new Set<string>();
   for (let next = id; next && !passed.has(next); next = agents.get(next)?.parentId) {
     passed.add(next);

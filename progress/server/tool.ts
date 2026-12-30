@@ -118,9 +118,21 @@ const tools: Record<ProgressToolName, Tool> = {
       note: z.string().optional(),
       waitsFor: z.string().optional().describe('A ticket this one can\'t start before, like T02; "" clears it'),
       source: z.string().optional().describe('Spec file path or http(s) link where the ticket is written up; "" clears it'),
+      owner: z.string().optional().describe("The agent id of its new owner: yours when you take it over"),
+      anyway: z.boolean().optional().describe("True to change a ticket that is another agent's"),
     }),
-    ({ id, status, stage, title, estimateMinutes, note, waitsFor, source }) =>
-      commandArgs("ticket update", [id], { status, stage, title, estimate: estimateMinutes, note, "waits-for": waitsFor, source }),
+    ({ id, status, stage, title, estimateMinutes, note, waitsFor, source, owner, anyway }) =>
+      commandArgs("ticket update", [id], {
+        status,
+        stage,
+        title,
+        estimate: estimateMinutes,
+        note,
+        "waits-for": waitsFor,
+        source,
+        owner,
+        anyway: anyway || undefined,
+      }),
   ),
   progress_question_ask: withNote(
     commandTool(

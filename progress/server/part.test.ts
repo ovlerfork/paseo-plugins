@@ -59,14 +59,15 @@ async function board(t: TestContext) {
   const add = (by: string, title: string, ...more: string[]) => run(by, ["ticket", "add", title, "--estimate", "30", ...more]);
   await run("user", ["start", "Shared run"]);
   // As `dispatch` does it: the parent adds the ticket, the child is its next writer.
+  // --anyway: some tests give an agent the same id on two boards.
   await add("user", "Coordinate");
-  await run("coord", ["ticket", "update", "T01", "--status", "working"]);
+  await run("coord", ["ticket", "update", "T01", "--status", "working", "--anyway"]);
   await add("coord", "First unit");
-  await run("one", ["ticket", "update", "T02", "--status", "working"]);
+  await run("one", ["ticket", "update", "T02", "--status", "working", "--anyway"]);
   await add("coord", "Second unit");
   await add("other-coord", "Elsewhere");
   await add("user", "Lone job", "--waits-for", "T04");
-  await run("solo", ["ticket", "update", "T05", "--status", "working"]);
+  await run("solo", ["ticket", "update", "T05", "--status", "working", "--anyway"]);
   const tickets = async (agentId: string | undefined, ...argv: string[]) =>
     [...(await run(agentId, ["show", ...argv])).matchAll(/^ {2}(T\d+) /gm)].map((match) => match[1]);
   return { directory, run, tickets };

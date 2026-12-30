@@ -100,14 +100,20 @@ async function finishedOnRemoved(since: string, listed: AllBoards["boards"], own
   }));
 }
 
-function agentsOn(boards: RecordedBoard[]): Map<string, AgentRecord> {
+// The agents on these boards and one that may not have written on any yet.
+export function withAgent(boards: RecordedBoard[], id: string | undefined): Map<string, AgentRecord> {
+  return agentsOn(boards, id ? [id] : []);
+}
+
+function agentsOn(boards: RecordedBoard[], more: string[] = []): Map<string, AgentRecord> {
   const ids = new Set(
     boards
       .flatMap(({ events, dashboard }) => [
         ...events.flatMap((event) => [event.by, "owner" in event ? event.owner : undefined]),
         ...dashboard.questions.open.map(({ askerId }) => askerId),
       ])
-      .filter((id) => id !== undefined),
+      .filter((id) => id !== undefined)
+      .concat(more),
   );
   // An agent above another may be recorded on a different board than its own.
   const recorded: Recorded = boards.reduce(
