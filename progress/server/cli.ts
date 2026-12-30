@@ -581,7 +581,7 @@ const FIND_SUMMARY =
   "Print the questions with these words that the user has answered in this project, in any worktree and run, with the user's words. The closest come first.";
 const TICKET_FIND_USAGE = "ticket find <id>";
 const TICKET_FIND_SUMMARY =
-  'Print the tickets with this id that you can mean, one per line: "mine", "above" (of an agent above you) or "other", the worktree of its board, and its title, with tabs between. The one on this board comes first, then those of yours on other boards. For scripts.';
+  'Print the tickets with this id that you can mean, one per line: "mine", "above" (of an agent above you), "other", or "finished" (on this board, whose run is over and takes no changes), the worktree of its board, and its title, with tabs between. The one on this board comes first, then those of yours on other boards. For scripts.';
 const WAITING_SUMMARY = "Print the ids of the agents that wait for an answer from the user, one per line, across every worktree on this computer. For scripts.";
 const INSTALL_SUMMARY =
   "Write the paseo-progress launcher (default ~/.local/bin/paseo-progress). It runs this command from whichever copy of the plugin Paseo is running.";

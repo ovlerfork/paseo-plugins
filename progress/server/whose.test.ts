@@ -82,6 +82,21 @@ test("a ticket of an agent above is not changed by one whose own ticket with tha
   assert.equal((await call(worktree, "fix-reviewer", "ticket", "update", "T01", "--stage", "Review")).code, 0);
 });
 
+test("a ticket of a finished run is found on its own board only, and says that the run is over", async (t) => {
+  const { shared, worktree, openWorktree } = await boards(t);
+  await openWorktree();
+  for (const argv of [
+    ["ticket", "update", "T01", "--status", "done"],
+    ["finish", "Found"],
+  ])
+    assert.equal((await call(worktree, "fix-worker", ...argv)).code, 0);
+  assert.equal((await call(worktree, "fix", "ticket", "find", "T01")).text, `finished\t${worktree}\tLookup`);
+  assert.equal((await call(shared, "fix", "ticket", "find", "T01")).text, `above\t${shared}\tFirst batch`);
+  const { code, text } = await call(worktree, "stranger", "ticket", "update", "T01", "--stage", "Review");
+  assert.equal(code, 1);
+  assert.doesNotMatch(text, /not yours/);
+});
+
 test("one's own ticket, one from above or below, and any for the user are changed as before", async (t) => {
   const { shared, openWorktree } = await boards(t);
   const update = async (id: string | undefined, ticket: string) =>

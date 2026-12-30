@@ -213,6 +213,10 @@ The progress file, `progress.jsonl`, holds one JSON event per line, each with a 
 
 ## Changelog
 
+### 1.21.1
+
+- [Fixed] **`ticket find` names a ticket of a finished run.** It said nothing about a ticket on a board whose run is over, as if there were none. Now that line begins with `finished`.
+
 ### 1.21.0
 
 - [New] **An agent in the wrong folder no longer changes someone else's ticket.** Every board counts its tickets from T01. A change to a ticket of an agent the caller has nothing to do with is now refused, and the answer says where the caller's own ticket with that id is. `--owner` takes a ticket over and `--anyway` changes it all the same. Your own sessions change any ticket as before.
