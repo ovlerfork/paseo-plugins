@@ -12,6 +12,8 @@ import { handleGetDashboard } from "./dashboard.ts";
 const HOME = await realpath(await mkdtemp(join(tmpdir(), "progress-home-")));
 process.env.HOME = HOME;
 test.after(() => rm(HOME, { recursive: true, force: true }));
+// The boards of one test are not the next one's.
+test.beforeEach(() => rm(join(HOME, ".local"), { recursive: true, force: true }));
 
 // Paseo's record of its agents, as far as Progress reads it.
 const { DatabaseSync } = (await import("node:sqlite" as string)) as {

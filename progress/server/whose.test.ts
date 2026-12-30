@@ -1,6 +1,6 @@
 // Ids start at T01 on every board: an agent in the wrong folder doesn't write on someone else's ticket.
 import assert from "node:assert/strict";
-import { mkdtemp, realpath, rm } from "node:fs/promises";
+import { mkdtemp, realpath, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test, type TestContext } from "node:test";
@@ -55,6 +55,9 @@ async function boards(t: TestContext) {
   await ok(shared, "user", "start", "Shared run");
   await ok(shared, "user", "ticket", "add", "First batch", "--estimate", "60", "--owner", "batch");
   await ok(shared, "batch", "ticket", "add", "Fix", "--estimate", "60", "--owner", "fix");
+  t.after(() => rm(join(HOME, ".local"), { recursive: true, force: true }));
+  // A git worktree's .git is a file.
+  await writeFile(join(worktree, ".git"), "gitdir: elsewhere");
   const openWorktree = async () => {
     await ok(worktree, "fix", "start", "Candidate lookup");
     await ok(worktree, "fix", "ticket", "add", "Lookup", "--estimate", "60", "--owner", "fix-worker");
@@ -74,27 +77,33 @@ test("a ticket of an agent above is not changed by one whose own ticket with tha
   }
   assert.equal((await call(shared, "fix", "ticket", "remove", "T01")).code, 1);
   assert.equal((await call(shared, "user", "show")).text, before);
-  assert.deepEqual((await call(shared, "fix-reviewer", "ticket", "find", "T01")).text.split("\n"), [
-    `above\t${shared}\tFirst batch`,
-    `mine\t${worktree}\tLookup`,
-  ]);
   // There it is its own, for the reviewer too.
   assert.equal((await call(worktree, "fix-reviewer", "ticket", "update", "T01", "--stage", "Review")).code, 0);
 });
 
-test("a ticket of a finished run is found on its own board only, and says that the run is over", async (t) => {
+test("ticket find names the ticket of the worktree, or the agent's only one, finished or removed too, and else all it can be", async (t) => {
   const { shared, worktree, openWorktree } = await boards(t);
+  const find = async (cwd: string, id: string | undefined) => (await call(cwd, id, "ticket", "find", "t01")).text.split("\n").filter(Boolean);
+  const [first, lookup] = [`${shared}\tFirst batch`, `${worktree}\tLookup`];
+  assert.deepEqual(await find(shared, "fix"), [], "the one here is of an agent above");
+  assert.deepEqual(await find(worktree, "batch"), [first]);
   await openWorktree();
-  for (const argv of [
-    ["ticket", "update", "T01", "--status", "done"],
-    ["finish", "Found"],
-  ])
-    assert.equal((await call(worktree, "fix-worker", ...argv)).code, 0);
-  assert.equal((await call(worktree, "fix", "ticket", "find", "T01")).text, `finished\t${worktree}\tLookup`);
-  assert.equal((await call(shared, "fix", "ticket", "find", "T01")).text, `above\t${shared}\tFirst batch`);
-  const { code, text } = await call(worktree, "stranger", "ticket", "update", "T01", "--stage", "Review");
-  assert.equal(code, 1);
-  assert.doesNotMatch(text, /not yours/);
+  const both = async (id: string | undefined) => assert.deepEqual((await find(shared, id)).toSorted(), [first, lookup].toSorted(), id);
+  const check = async () => {
+    for (const id of ["fix", "fix-reviewer"]) assert.deepEqual(await find(shared, id), [lookup], id);
+    for (const id of ["batch", "user", undefined]) await both(id);
+    assert.deepEqual(await find(shared, "stranger"), []);
+    assert.equal((await call(shared, "fix", "ticket", "update", "T01", "--stage", "Review")).code, 1);
+  };
+  await check();
+  for (const id of ["fix", "batch", "user", undefined]) assert.deepEqual(await find(worktree, id), [lookup], id);
+  for (const id of ["stranger", "helper"]) assert.deepEqual(await find(worktree, id), [], id);
+  assert.equal((await call(worktree, "fix-worker", "ticket", "update", "T01", "--status", "done")).code, 0);
+  assert.equal((await call(worktree, "fix-worker", "finish", "Found")).code, 0);
+  await check();
+  assert.deepEqual(await find(worktree, "batch"), [lookup]);
+  await rm(worktree, { recursive: true });
+  await check();
 });
 
 test("one's own ticket, one from above or below, and any for the user are changed as before", async (t) => {
