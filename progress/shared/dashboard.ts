@@ -294,9 +294,11 @@ export function reduceProgress(
         }
         if (event.title !== undefined) ticket.title = event.title;
         if (event.estimateMin !== undefined) ticket.estimateMin = event.estimateMin;
+        // A status without a stage says that the work goes on, so the ticket no longer waits.
+        const stage = event.stage ?? (event.status !== undefined && isWaitingStage(ticket.stage) ? "" : undefined);
         const change: TicketChange = { at: event.ts };
         if (event.status !== undefined && event.status !== ticket.status) change.status = event.status;
-        if (event.stage !== undefined && event.stage !== (ticket.stage ?? "")) change.stage = event.stage;
+        if (stage !== undefined && stage !== (ticket.stage ?? "")) change.stage = stage;
         if (event.note) change.note = event.note;
         if (Object.keys(change).length > 1) ticket.history.push(change);
         if (event.status !== undefined && event.status !== ticket.status) {
@@ -304,9 +306,9 @@ export function reduceProgress(
           ticket.statusSince = event.ts;
           if (event.status === "working") ticket.workingSince = event.ts;
         }
-        if (event.stage !== undefined && event.stage !== (ticket.stage ?? "")) {
-          ticket.stage = event.stage || undefined;
-          ticket.stageSince = event.stage ? event.ts : undefined;
+        if (stage !== undefined && stage !== (ticket.stage ?? "")) {
+          ticket.stage = stage || undefined;
+          ticket.stageSince = stage ? event.ts : undefined;
         }
         if (event.note !== undefined) ticket.note = event.note || undefined;
         if (event.waitsFor !== undefined) ticket.waitsFor = event.waitsFor || undefined;
@@ -435,10 +437,14 @@ function lastTicketUpdate(ticket: Ticket, activity: Activity[]): number {
   );
 }
 
+function isWaitingStage(stage: string | undefined): boolean {
+  return stage?.toLowerCase() === "waiting";
+}
+
 // Whether its agent said that it waits and for what, in a note since the stage
 // became Waiting. An older note is about something else.
 function saysWhatItWaitsFor({ stage, stageSince, history }: Ticket): boolean {
-  return stage?.toLowerCase() === "waiting" && history.some(({ at, note }) => note && at >= stageSince!);
+  return isWaitingStage(stage) && history.some(({ at, note }) => note && at >= stageSince!);
 }
 
 function stuckItems(

@@ -598,7 +598,9 @@ async function show(options: CliOptions, all: boolean, now: Date): Promise<strin
   const store = await findStore(root);
   const { dashboard: whole } = await readProgress(store.directory, now);
   const { dashboard, leftOut } = options.agentId && !all ? await cutToPart(whole, store.directory, options.agentId) : { dashboard: whole, leftOut: 0 };
-  return `Worktree: ${root}\n${modeLine(await readQuestionMode())}\n\n${dashboardText(dashboard, now.getTime(), leftOut, dashboard === whole ? await countCleared(store.directory) : undefined)}`;
+  // Titles repeat and ticket ids start over with each run, so scripts tell runs apart by this.
+  const started = whole.run ? `Run started: ${whole.run.startedAt}\n` : "";
+  return `Worktree: ${root}\n${started}${modeLine(await readQuestionMode())}\n\n${dashboardText(dashboard, now.getTime(), leftOut, dashboard === whole ? await countCleared(store.directory) : undefined)}`;
 }
 
 // The agent tools describe themselves with the summaries agents see in --help.

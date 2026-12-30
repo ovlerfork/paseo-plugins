@@ -918,6 +918,17 @@ test("a stage change, note or tagged activity restarts a working ticket's stuck 
   );
 });
 
+test("show tells one run from the next, though both have the same title", async (t) => {
+  const w = await worktree(t);
+  const startOf = async () => /^Run started: (.+)$/m.exec((await w.run("show")).text)?.[1];
+  assert.equal(await startOf(), undefined);
+  await w.run("start", "Run");
+  assert.equal(await startOf(), minutes(0).toISOString());
+  w.at(1);
+  await w.run("start", "Run");
+  assert.equal(await startOf(), minutes(1).toISOString());
+});
+
 test("a ticket whose note says what it waits for is not stuck past its estimate", async (t) => {
   const w = await worktree(t);
   await w.run("start", "Run");
@@ -932,8 +943,9 @@ test("a ticket whose note says what it waits for is not stuck past its estimate"
   assert.deepEqual(await stuckAt(60), []);
   assert.doesNotMatch((await w.run("show")).text, /stuck/i);
   w.at(3);
-  await w.run("ticket", "update", "T01", "--stage", "Build");
-  assert.deepEqual(await stuckAt(60), ["overdue"], "it no longer waits");
+  await w.run("ticket", "update", "T01", "--status", "working", "--note", "It is back, going on");
+  assert.deepEqual(await stuckAt(60), ["overdue"], "a status says that the work goes on");
+  assert.doesNotMatch((await w.run("show")).text, /Waiting stage/);
 });
 
 test("blocked tickets and flagged blockers are stuck until cleared", async (t) => {
