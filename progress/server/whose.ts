@@ -40,6 +40,9 @@ async function ticketsNamed(id: string, agentId: string | undefined): Promise<Fo
 
 const oneLine = (text: string) => text.replace(/\s+/g, " ").trim();
 const quoted = (path: string) => `'${path.replaceAll("'", `'\\''`)}'`;
+const shellWord = (word: string) => (/^[\w.,:/=@+-]+$/.test(word) ? word : quoted(word));
+// Whose the ticket is now: its last owner, or the agent that worked or opened it when none is recorded.
+const holderOf = ({ owners, first, openedBy }: Claim) => owners.at(-1) ?? first ?? openedBy;
 
 // For `ticket find`: the ticket that `agentId` means by this id, for work in the
 // worktree at `root`. A git worktree is made for one task, so its ticket is
@@ -58,19 +61,20 @@ export interface TicketBoard {
   root: string;
   // Why it changes nothing.
   refusal?: string;
-  // Where the agent's own tickets with this id are, for a command that finds none.
+  // Where else there are tickets with this id of the agent or of those below it, for a command that finds none here.
   hint?: string;
   reviewer: boolean;
 }
 
 // Where `agentId`, running in the worktree at `root`, changes the ticket with
 // this id. Agents run commands from scratch folders and other checkouts, so when
-// this board has no such ticket, or one that isn't theirs, the open one they own
-// elsewhere is meant, or else their only other one. `asked`: the command says to
-// change the one here. `moves`: it may go to that other board; a removal stays. A
-// ticket of an agent above is given down on purpose, unless the agent has one with
-// the same id on another board.
-export async function ticketBoard(root: string, id: string, agentId: string, asked: boolean, moves: boolean): Promise<TicketBoard> {
+// this board has no such ticket, or one that isn't theirs, the only open one they
+// hold elsewhere is meant. No one else's ticket is moved to, not even one of an
+// agent below: the answer gives the command (`argv`) with the folder to run it
+// in. `asked`: the command says to change the one here. `moves`: it may go to the
+// other board; a removal stays. A ticket of an agent above is given down on
+// purpose, unless the agent has one with the same id on another board.
+export async function ticketBoard(root: string, id: string, agentId: string, argv: string[], asked: boolean, moves: boolean): Promise<TicketBoard> {
   const { tickets, agents, free } = await ticketsNamed(id, agentId);
   const reviewer = agents.get(agentId)?.role === "reviewer";
   const here = tickets.find((ticket) => ticket.root === root && !ticket.removed);
@@ -78,23 +82,28 @@ export async function ticketBoard(root: string, id: string, agentId: string, ask
   const mine = tickets.filter((ticket) => ticket !== here && ticket.relation === "mine");
   const open = mine.filter((ticket) => !ticket.removed && !ticket.finished);
   const self = actingFor(agentId, agents);
-  const held = open.filter((ticket) => ticket.claim.owners.at(-1) === self);
-  const meant = held.length ? held : open;
-  if (moves && meant.length === 1) return { root: meant[0].root, reviewer };
+  const held = open.filter((ticket) => holderOf(ticket.claim) === self);
+  if (moves && held.length === 1) return { root: held[0].root, reviewer };
+  const holder = (claim: Claim) => {
+    const agent = holderOf(claim);
+    const name = agents.get(agent ?? "")?.title;
+    return name ? `"${oneLine(name)}" (${agent})` : (agent ?? "another agent");
+  };
+  const again = ["paseo-progress", ...argv].map(shellWord).join(" ");
   const elsewhere = (named: Named[]) =>
-    named.map(
-      (ticket) =>
-        `Your ${id}, "${oneLine(ticket.claim.title)}", is on another board. ${ticket.removed || ticket.finished ? `Its run is over: ${ticket.root}` : `Run the command there: cd ${quoted(ticket.root)}`}`,
-    );
+    named.map(({ root: board, claim, removed, finished }) => {
+      const title = `${id} "${oneLine(claim.title)}"`;
+      const which = holderOf(claim) === self ? `Your ${title}` : `${title}, a ticket of ${holder(claim)},`;
+      return `Nothing was changed. ${which} is on another board${removed || finished ? `, whose run is over: ${board}` : `: cd ${quoted(board)} && ${again}`}`;
+    });
   if (!here) return { root, reviewer, hint: elsewhere(open).join("\n") || undefined };
   // A finished run takes no changes and says so itself.
   if (here.finished || (here.relation === "above" && !mine.length)) return { root, reviewer };
-  const holder = here.claim.owners.at(-1) ?? here.claim.first ?? here.claim.openedBy;
-  const name = agents.get(holder ?? "")?.title;
+  // The command to go on with comes last: agents often read only the last line.
   const refusal = [
-    `Not changed: ${id} on the board of ${root} is "${oneLine(here.claim.title)}", a ticket of ${name ? `"${oneLine(name)}" (${holder})` : (holder ?? "another agent")}, not yours.`,
-    ...elsewhere(mine),
+    `Not changed: ${id} on the board of ${root} is "${oneLine(here.claim.title)}", a ticket of ${holder(here.claim)}, not yours.`,
     `Nothing was changed. If you take this ticket over, add --owner ${agentId}. To change it all the same, add --anyway.`,
+    ...elsewhere(mine),
   ].join("\n");
   return { root, reviewer, refusal };
 }

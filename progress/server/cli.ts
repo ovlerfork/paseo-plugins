@@ -263,7 +263,7 @@ const commands: Record<string, Command> = {
   },
   "ticket update": {
     usage: `ticket update <id> [--owner <agent id>] [--status <status>] [--stage <name>] [--title <text>] [--estimate <minutes>] [--note <text>] [--waits-for <id>] [--source <path or http(s) URL>[=<label>]] [--anyway]`,
-    summary: `Change a ticket. Statuses: ${TICKET_STATUSES.join(", ")}. --stage names the step in progress, like Build or Fixes ("" clears it). --waits-for names a ticket it can't start before ("" clears it); waiting is not stuck, so don't mark it blocked for that. --source is where the ticket is written up ("" clears it). --stage Done finishes the ticket. It works from any folder: when the board there has no ticket of yours with this id, your own on another board is changed. ${ANYWAY}`,
+    summary: `Change a ticket. Statuses: ${TICKET_STATUSES.join(", ")}. --stage names the step in progress, like Build or Fixes ("" clears it). --waits-for names a ticket it can't start before ("" clears it); waiting is not stuck, so don't mark it blocked for that. --source is where the ticket is written up ("" clears it). --stage Done finishes the ticket. It works from any folder: when the board there has no ticket of yours with this id, your own on another board is changed, never one of an agent below you; the answer gives the command for that. ${ANYWAY}`,
     options: {
       anyway: { type: "boolean" },
       status: { type: "string" },
@@ -740,7 +740,7 @@ export async function runCli(argv: string[], options: CliOptions): Promise<numbe
     let reviewer = false;
     if (changesTicket && named && options.agentId) {
       const asked = !!parsed.values.anyway || parsed.values.owner === options.agentId;
-      const board = await ticketBoard(root, named, options.agentId, asked, command === commands["ticket update"]);
+      const board = await ticketBoard(root, named, options.agentId, argv, asked, command === commands["ticket update"]);
       if (board.refusal) {
         out(board.refusal);
         return 1;
@@ -797,7 +797,7 @@ export async function runCli(argv: string[], options: CliOptions): Promise<numbe
     if (error instanceof UsageError || error instanceof InvalidEvent) {
       // Agents often read only the last line, so no usage follows where the words were right and the board says no.
       if (/^(No ticket |Can't finish |The run )/.test(error.message))
-        out(hint && error.message.startsWith("No ticket ") ? `${hint}\n${error.message}` : error.message);
+        out(hint && error.message.startsWith("No ticket ") ? `${error.message}\n${hint}` : error.message);
       else out(`${error.message}\nUsage: ${USAGE_NAME} ${command.usage}`);
       return 1;
     }

@@ -75,18 +75,50 @@ test("an update from the wrong folder reaches the agent's own ticket, and no one
   const before = board((await call(shared, "user", "show")).text);
   // The shared board's T01 is of an agent above, and the scratch folder's board has none.
   for (const folder of [shared, scratch]) {
-    for (const id of ["fix", "fix-reviewer", "fix-worker"]) {
-      const { code, text } = await call(folder, id, "ticket", "update", "t01", "--stage", `${id} in ${folder === shared ? "shared" : "scratch"}`);
-      assert.equal(code, 0, text);
-      assert.ok(text.endsWith(`(on the board of ${worktree})`), text);
-    }
+    const { code, text } = await call(folder, "fix-worker", "ticket", "update", "t01", "--stage", `in ${folder === shared ? "shared" : "scratch"}`);
+    assert.equal(code, 0, text);
+    assert.ok(text.endsWith(`(on the board of ${worktree})`), text);
   }
   assert.equal(board((await call(shared, "user", "show")).text), before);
+  // "fix" holds T02, on the shared board.
+  const own = await call(scratch, "fix", "ticket", "update", "T02", "--stage", "Review");
+  assert.equal(own.code, 0, own.text);
+  assert.ok(own.text.endsWith(`(on the board of ${shared})`), own.text);
   // A removal does not move there.
   const removal = await call(shared, "fix", "ticket", "remove", "T01");
   assert.equal(removal.code, 1);
   assert.match(removal.text, /^Not changed: T01 on the board of .* is "First batch", a ticket of batch, not yours\.$/m);
-  assert.ok(removal.text.includes(`Your T01, "Lookup", is on another board. Run the command there: cd '${worktree}'`), removal.text);
+  assert.ok(removal.text.endsWith(`cd '${worktree}' && paseo-progress ticket remove T01`), removal.text);
+});
+
+test("an update never moves to the ticket of an agent below; the command that changes it is given", async (t) => {
+  const { shared, worktree, openWorktree } = await boards(t);
+  await openWorktree();
+  const [scratch, old] = await Promise.all(
+    ["scratch", "old"].map(async (name) => {
+      const directory = await realpath(await mkdtemp(join(tmpdir(), `progress-${name}-`)));
+      t.after(() => rm(directory, { recursive: true, force: true }));
+      return directory;
+    }),
+  );
+  const before = board((await call(worktree, "user", "show")).text);
+  const command = `cd '${worktree}' && paseo-progress ticket update T01 --stage Done`;
+  const refused = async (folder: string, id: string) => {
+    const { code, text } = await call(folder, id, "ticket", "update", "T01", "--stage", "Done");
+    assert.equal(code, 1, text);
+    assert.ok(text.endsWith(`Nothing was changed. T01 "Lookup", a ticket of fix-worker, is on another board: ${command}`), text);
+    assert.equal(board((await call(worktree, "user", "show")).text), before);
+  };
+  // Its own ticket is T02, and T01 a slip: from a folder with no T01, and from the one where T01 is of an agent above.
+  for (const id of ["fix", "fix-reviewer"]) for (const folder of [scratch, shared]) await refused(folder, id);
+  // Its own T01 is in a run that is over.
+  await ok(old, "fix", "start", "Old run");
+  await ok(old, "fix", "ticket", "add", "Old", "--estimate", "60", "--owner", "fix", "--status", "done");
+  await ok(old, "fix", "finish", "Over");
+  await refused(scratch, "fix");
+  // The command it gives works.
+  await ok(worktree, "fix", "ticket", "update", "T01", "--stage", "Done");
+  assert.match((await call(worktree, "user", "show")).text, /T01  Done /);
 });
 
 test("a stage that says the work is over finishes the ticket, except from a reviewer", async (t) => {
