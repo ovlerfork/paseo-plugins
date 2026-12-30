@@ -53,24 +53,48 @@ export async function findTickets(root: string, id: string, agentId: string | un
     .map(({ root: board, claim }) => `${board}\t${oneLine(claim.title)}`);
 }
 
-// Why `agentId` may not change this ticket, or nothing when it may. A ticket of
-// an agent above is given down on purpose, unless the agent has one with the
-// same id on another board: then it is in the wrong folder.
-export async function notYours(root: string, id: string, agentId: string | undefined): Promise<string | undefined> {
-  if (!agentId) return undefined;
+export interface TicketBoard {
+  // The worktree whose board the command changes.
+  root: string;
+  // Why it changes nothing.
+  refusal?: string;
+  // Where the agent's own tickets with this id are, for a command that finds none.
+  hint?: string;
+  reviewer: boolean;
+}
+
+// Where `agentId`, running in the worktree at `root`, changes the ticket with
+// this id. Agents run commands from scratch folders and other checkouts, so when
+// this board has no such ticket, or one that isn't theirs, the open one they own
+// elsewhere is meant, or else their only other one. `asked`: the command says to
+// change the one here. `moves`: it may go to that other board; a removal stays. A
+// ticket of an agent above is given down on purpose, unless the agent has one with
+// the same id on another board.
+export async function ticketBoard(root: string, id: string, agentId: string, asked: boolean, moves: boolean): Promise<TicketBoard> {
   const { tickets, agents, free } = await ticketsNamed(id, agentId);
+  const reviewer = agents.get(agentId)?.role === "reviewer";
   const here = tickets.find((ticket) => ticket.root === root && !ticket.removed);
-  const mine = tickets.filter((ticket) => ticket.root !== root && ticket.relation === "mine");
-  // A finished run takes no changes and says so itself.
-  if (free || !here || here.finished || here.relation === "mine" || (here.relation === "above" && !mine.length)) return undefined;
-  const holder = here.claim.owners.at(-1) ?? here.claim.first ?? here.claim.openedBy;
-  const name = agents.get(holder ?? "")?.title;
-  return [
-    `Not changed: ${id} on the board of ${root} is "${oneLine(here.claim.title)}", a ticket of ${name ? `"${oneLine(name)}" (${holder})` : (holder ?? "another agent")}, not yours.`,
-    ...mine.map(
+  if (here && (asked || here.relation === "mine" || free)) return { root, reviewer };
+  const mine = tickets.filter((ticket) => ticket !== here && ticket.relation === "mine");
+  const open = mine.filter((ticket) => !ticket.removed && !ticket.finished);
+  const self = actingFor(agentId, agents);
+  const held = open.filter((ticket) => ticket.claim.owners.at(-1) === self);
+  const meant = held.length ? held : open;
+  if (moves && meant.length === 1) return { root: meant[0].root, reviewer };
+  const elsewhere = (named: Named[]) =>
+    named.map(
       (ticket) =>
         `Your ${id}, "${oneLine(ticket.claim.title)}", is on another board. ${ticket.removed || ticket.finished ? `Its run is over: ${ticket.root}` : `Run the command there: cd ${quoted(ticket.root)}`}`,
-    ),
-    `If you take this ticket over, add --owner ${agentId}. To change it all the same, add --anyway.`,
+    );
+  if (!here) return { root, reviewer, hint: elsewhere(open).join("\n") || undefined };
+  // A finished run takes no changes and says so itself.
+  if (here.finished || (here.relation === "above" && !mine.length)) return { root, reviewer };
+  const holder = here.claim.owners.at(-1) ?? here.claim.first ?? here.claim.openedBy;
+  const name = agents.get(holder ?? "")?.title;
+  const refusal = [
+    `Not changed: ${id} on the board of ${root} is "${oneLine(here.claim.title)}", a ticket of ${name ? `"${oneLine(name)}" (${holder})` : (holder ?? "another agent")}, not yours.`,
+    ...elsewhere(mine),
+    `Nothing was changed. If you take this ticket over, add --owner ${agentId}. To change it all the same, add --anyway.`,
   ].join("\n");
+  return { root, reviewer, refusal };
 }

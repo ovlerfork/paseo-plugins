@@ -65,20 +65,48 @@ async function boards(t: TestContext) {
   return { shared, worktree, openWorktree };
 }
 
-test("a ticket of an agent above is not changed by one whose own ticket with that id is on another board", async (t) => {
+const board = (text: string) => text.replace(/^Last updated .*$/m, "");
+
+test("an update from the wrong folder reaches the agent's own ticket, and no one else's", async (t) => {
   const { shared, worktree, openWorktree } = await boards(t);
   await openWorktree();
-  const before = (await call(shared, "user", "show")).text;
-  for (const id of ["fix", "fix-reviewer", "fix-worker"]) {
-    const { code, text } = await call(shared, id, "ticket", "update", "t01", "--stage", "Review");
-    assert.equal(code, 1, id);
-    assert.match(text, /^Not changed: T01 on the board of .* is "First batch", a ticket of batch, not yours\.$/m);
-    assert.ok(text.includes(`Your T01, "Lookup", is on another board. Run the command there: cd '${worktree}'`), text);
+  const scratch = await realpath(await mkdtemp(join(tmpdir(), "progress-scratch-")));
+  t.after(() => rm(scratch, { recursive: true, force: true }));
+  const before = board((await call(shared, "user", "show")).text);
+  // The shared board's T01 is of an agent above, and the scratch folder's board has none.
+  for (const folder of [shared, scratch]) {
+    for (const id of ["fix", "fix-reviewer", "fix-worker"]) {
+      const { code, text } = await call(folder, id, "ticket", "update", "t01", "--stage", `${id} in ${folder === shared ? "shared" : "scratch"}`);
+      assert.equal(code, 0, text);
+      assert.ok(text.endsWith(`(on the board of ${worktree})`), text);
+    }
   }
-  assert.equal((await call(shared, "fix", "ticket", "remove", "T01")).code, 1);
-  assert.equal((await call(shared, "user", "show")).text, before);
-  // There it is its own, for the reviewer too.
-  assert.equal((await call(worktree, "fix-reviewer", "ticket", "update", "T01", "--stage", "Review")).code, 0);
+  assert.equal(board((await call(shared, "user", "show")).text), before);
+  // A removal does not move there.
+  const removal = await call(shared, "fix", "ticket", "remove", "T01");
+  assert.equal(removal.code, 1);
+  assert.match(removal.text, /^Not changed: T01 on the board of .* is "First batch", a ticket of batch, not yours\.$/m);
+  assert.ok(removal.text.includes(`Your T01, "Lookup", is on another board. Run the command there: cd '${worktree}'`), removal.text);
+});
+
+test("a stage that says the work is over finishes the ticket, except from a reviewer", async (t) => {
+  const { worktree, openWorktree } = await boards(t);
+  await openWorktree();
+  await ok(worktree, "fix-worker", "ticket", "update", "T01", "--status", "working");
+  await ok(worktree, "fix-reviewer", "ticket", "update", "T01", "--stage", "Done");
+  assert.match((await call(worktree, "user", "show")).text, /T01  Working, Done stage/);
+  await ok(worktree, "fix-worker", "ticket", "update", "T01", "--stage", "完成");
+  assert.match((await call(worktree, "user", "show")).text, /T01  Done /);
+});
+
+test("words agents try for the board and for a command's help are answered", async (t) => {
+  const { shared } = await boards(t);
+  for (const words of [["status"], ["list"], ["ticket", "list"], ["question", "list"]]) {
+    assert.match((await call(shared, "user", ...words)).text, /First batch/, words.join(" "));
+  }
+  const help = await call(shared, "user", "ticket", "--help");
+  assert.equal(help.code, 0);
+  assert.match(help.text, /^Usage: paseo-progress ticket add /);
 });
 
 test("ticket find names the ticket of the worktree, or the agent's only one, finished or removed too, and else all it can be", async (t) => {
@@ -93,7 +121,6 @@ test("ticket find names the ticket of the worktree, or the agent's only one, fin
     for (const id of ["fix", "fix-reviewer"]) assert.deepEqual(await find(shared, id), [lookup], id);
     for (const id of ["batch", "user", undefined]) await both(id);
     assert.deepEqual(await find(shared, "stranger"), []);
-    assert.equal((await call(shared, "fix", "ticket", "update", "T01", "--stage", "Review")).code, 1);
   };
   await check();
   for (const id of ["fix", "batch", "user", undefined]) assert.deepEqual(await find(worktree, id), [lookup], id);
@@ -101,6 +128,9 @@ test("ticket find names the ticket of the worktree, or the agent's only one, fin
   assert.equal((await call(worktree, "fix-worker", "ticket", "update", "T01", "--status", "done")).code, 0);
   assert.equal((await call(worktree, "fix-worker", "finish", "Found")).code, 0);
   await check();
+  // Its own run is over, so there is nowhere else to write.
+  const { code, text } = await call(shared, "fix", "ticket", "update", "T01", "--stage", "Review");
+  assert.equal(code, 1, text);
   assert.deepEqual(await find(worktree, "batch"), [lookup]);
   await rm(worktree, { recursive: true });
   await check();

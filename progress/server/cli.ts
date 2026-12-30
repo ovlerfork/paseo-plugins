@@ -28,7 +28,7 @@ import { dashboardText } from "../shared/show.ts";
 import { dashboardPart } from "../shared/part.ts";
 import { agentRecords, partOf, recordedIn, type Recorded } from "./agents.ts";
 import { alreadyAnswered, askedBefore, boardOf, findAnswered, waitingAgents } from "./project-questions.ts";
-import { findTickets, notYours } from "./whose.ts";
+import { findTickets, ticketBoard } from "./whose.ts";
 import { afterAnswer, choiceOf, isAsRecommended, recipientsOf } from "../shared/questions.ts";
 import { formatMinutes } from "../shared/format.ts";
 import { imageMimeType } from "../shared/attachments.ts";
@@ -65,6 +65,7 @@ interface Command {
     root: string;
     mode: QuestionMode;
     agentId?: string;
+    reviewer?: boolean;
   }): { event: EventDraft | EventDraft[]; message: string };
 }
 
@@ -89,9 +90,14 @@ function minutesOption(value: unknown, name: string): number | undefined {
   return number;
 }
 
+// Words agents write for a status.
+const STATUS_WORDS: Record<string, string> = { in_progress: "working" };
+const FINISHED_STAGE = /^\s*(done|finished|completed?|完成|已完成)\s*$/i;
+
 function statusOption(value: unknown) {
   if (value === undefined) return undefined;
-  const status = String(value).replace(/-/g, "_");
+  const word = String(value).toLowerCase().replace(/-/g, "_");
+  const status = STATUS_WORDS[word] ?? word;
   if (!(TICKET_STATUSES as readonly string[]).includes(status)) {
     throw new UsageError(`--status must be one of: ${TICKET_STATUSES.join(", ")}.`);
   }
@@ -257,7 +263,7 @@ const commands: Record<string, Command> = {
   },
   "ticket update": {
     usage: `ticket update <id> [--owner <agent id>] [--status <status>] [--stage <name>] [--title <text>] [--estimate <minutes>] [--note <text>] [--waits-for <id>] [--source <path or http(s) URL>[=<label>]] [--anyway]`,
-    summary: `Change a ticket. Statuses: ${TICKET_STATUSES.join(", ")}. --stage names the step in progress, like Build or Fixes ("" clears it). --waits-for names a ticket it can't start before ("" clears it); waiting is not stuck, so don't mark it blocked for that. --source is where the ticket is written up ("" clears it). ${ANYWAY}`,
+    summary: `Change a ticket. Statuses: ${TICKET_STATUSES.join(", ")}. --stage names the step in progress, like Build or Fixes ("" clears it). --waits-for names a ticket it can't start before ("" clears it); waiting is not stuck, so don't mark it blocked for that. --source is where the ticket is written up ("" clears it). --stage Done finishes the ticket. It works from any folder: when the board there has no ticket of yours with this id, your own on another board is changed. ${ANYWAY}`,
     options: {
       anyway: { type: "boolean" },
       status: { type: "string" },
@@ -269,8 +275,12 @@ const commands: Record<string, Command> = {
       "waits-for": { type: "string" },
       source: { type: "string" },
     },
-    run({ positionals, values, state, cwd, root }) {
+    run({ positionals, values, state, cwd, root, reviewer }) {
       const ticket = existingTicket(state, positionals[0]);
+      let status = statusOption(values.status);
+      let stage = stringOption(values.stage);
+      // Said as a stage, the ticket would stay in work. A reviewer is done with its review, not with the ticket.
+      if (!status && !reviewer && stage && FINISHED_STAGE.test(stage)) [status, stage] = ["done", undefined];
       const rawWaitsFor = values["waits-for"] === undefined ? undefined : String(values["waits-for"]).trim();
       const waitsFor = rawWaitsFor === undefined || rawWaitsFor === "" ? rawWaitsFor : existingTicket(state, rawWaitsFor).id;
       if (waitsFor && waitsFor === ticket.id) throw new UsageError(`${ticket.id} can't wait for itself.`);
@@ -286,8 +296,8 @@ const commands: Record<string, Command> = {
         title: stringOption(values.title),
         owner: stringOption(values.owner),
         estimateMin: minutesOption(values.estimate, "estimate"),
-        status: statusOption(values.status),
-        stage: stringOption(values.stage),
+        status,
+        stage,
         note: stringOption(values.note),
         waitsFor,
         source: values.source === undefined ? undefined : String(values.source).trim() === "" ? ("" as const) : parseFile(String(values.source), cwd, root),
@@ -620,6 +630,17 @@ export function commandSummary(name: string): string {
   return command.summary;
 }
 
+// Other names agents try for what `show` prints.
+const SHOW_ALIASES = ["status", "list", "ticket list", "ticket show", "question list"];
+
+// The commands that start with this word, like every "ticket ..." one.
+function helpFor(word: string): string {
+  return Object.entries(commands)
+    .filter(([name]) => name.startsWith(`${word} `))
+    .map(([, command]) => `Usage: ${USAGE_NAME} ${command.usage}\n${command.summary}`)
+    .join("\n\n");
+}
+
 function help(): string {
   return [
     `Usage: ${USAGE_NAME} <command>`,
@@ -644,6 +665,8 @@ function help(): string {
 export async function runCli(argv: string[], options: CliOptions): Promise<number> {
   const out = options.out ?? ((line: string) => console.log(line));
   const now = options.now ?? (() => new Date());
+  const alias = SHOW_ALIASES.find((name) => argv.slice(0, name.split(" ").length).join(" ") === name);
+  if (alias) argv = ["show", ...argv.slice(alias.split(" ").length)];
   const [first, second] = argv;
   if (!first || first === "--help" || first === "-h" || first === "help") {
     out(help());
@@ -685,6 +708,12 @@ export async function runCli(argv: string[], options: CliOptions): Promise<numbe
   const twoWord = commands[`${first} ${second}`];
   const command = twoWord ?? commands[first];
   if (!command) {
+    const group = helpFor(first);
+    if (group) {
+      const asksHow = second === "--help" || second === "-h";
+      out(asksHow ? group : `Unknown command: ${[first, second].filter(Boolean).join(" ")}\n\n${group}`);
+      return asksHow ? 0 : 1;
+    }
     out(`Unknown command: ${[first, second].filter(Boolean).join(" ")}\n\n${help()}`);
     return 1;
   }
@@ -693,6 +722,7 @@ export async function runCli(argv: string[], options: CliOptions): Promise<numbe
     out(`Usage: ${USAGE_NAME} ${command.usage}\n\n${command.summary}`);
     return 0;
   }
+  let hint: string | undefined;
   try {
     let parsed;
     try {
@@ -704,23 +734,26 @@ export async function runCli(argv: string[], options: CliOptions): Promise<numbe
     const reference = command === commands["question follow"] ? (parsed.positionals[0] ?? "") : "";
     const elsewhere = reference.includes("/") ? await boardOf(reference) : undefined;
     if (reference.includes("/") && !elsewhere) throw new UsageError(`No worktree here has the reference ${reference}.`);
-    const root = elsewhere?.root ?? here;
+    let root = elsewhere?.root ?? here;
+    const changesTicket = command === commands["ticket update"] || command === commands["ticket remove"];
+    const named = parsed.positionals[0]?.trim().toUpperCase();
+    let reviewer = false;
+    if (changesTicket && named && options.agentId) {
+      const asked = !!parsed.values.anyway || parsed.values.owner === options.agentId;
+      const board = await ticketBoard(root, named, options.agentId, asked, command === commands["ticket update"]);
+      if (board.refusal) {
+        out(board.refusal);
+        return 1;
+      }
+      ({ root, hint, reviewer } = board);
+    }
     const store = elsewhere ?? findStore(root);
     const mode = await readQuestionMode();
     if (command === commands["question ask"] && !parsed.values.new) {
       const asking = [...parsed.positionals, ...listOption(parsed.values.option), stringOption(parsed.values.background) ?? ""].join("\n");
       const before = await askedBefore(root, store.directory, options.agentId, asking);
       if (before) {
-        out(`Not asked yet.\n${before}\nIf none of them settles it, ask again with --new.`);
-        return 1;
-      }
-    }
-    const changesTicket = command === commands["ticket update"] || command === commands["ticket remove"];
-    const named = parsed.positionals[0]?.trim().toUpperCase();
-    if (changesTicket && named && !parsed.values.anyway && !(options.agentId && parsed.values.owner === options.agentId)) {
-      const refusal = await notYours(root, named, options.agentId);
-      if (refusal) {
-        out(refusal);
+        out(`Not asked yet.\n${before}\nIf none of them settles it, run the same ask again with --new (progress_question_ask: new true).`);
         return 1;
       }
     }
@@ -735,7 +768,7 @@ export async function runCli(argv: string[], options: CliOptions): Promise<numbe
           throw new UsageError(`The run "${state.dashboard.run!.title}" is finished. Start new work with: ${USAGE_NAME} start "<title>"`);
         }
         const { positionals, values } = parsed;
-        const { event, message: summary } = command.run({ positionals, values, state, cwd: options.cwd, root, mode, agentId: options.agentId });
+        const { event, message: summary } = command.run({ positionals, values, state, cwd: options.cwd, root, mode, agentId: options.agentId, reviewer });
         const drafts: EventDraft[] = [event].flat();
         // After a `run.start`, which the lines before it don't count for.
         const agents = agentRecords(
@@ -758,11 +791,14 @@ export async function runCli(argv: string[], options: CliOptions): Promise<numbe
     } catch (error) {
       notCleared = `\nCould not clear finished work: ${(error as Error).message}`;
     }
-    out(message + notCleared);
+    out(message + (root === here || elsewhere ? "" : ` (on the board of ${root})`) + notCleared);
     return 0;
   } catch (error) {
     if (error instanceof UsageError || error instanceof InvalidEvent) {
-      out(`${error.message}\nUsage: ${USAGE_NAME} ${command.usage}`);
+      // Agents often read only the last line, so no usage follows where the words were right and the board says no.
+      if (/^(No ticket |Can't finish |The run )/.test(error.message))
+        out(hint && error.message.startsWith("No ticket ") ? `${hint}\n${error.message}` : error.message);
+      else out(`${error.message}\nUsage: ${USAGE_NAME} ${command.usage}`);
       return 1;
     }
     throw error;

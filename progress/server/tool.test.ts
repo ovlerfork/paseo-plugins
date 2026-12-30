@@ -149,7 +149,7 @@ test("a bad input comes back as an error with the command's message, and records
 
   const unknown = await w.call("progress_ticket_update", { id: "T09", status: "done" });
   assert.equal(unknown.isError, true);
-  assert.match(unknown.text!, /^No ticket T09 in this run\. Tickets: none\.\nUsage: paseo-progress ticket update/);
+  assert.equal(unknown.text, "No ticket T09 in this run. Tickets: none.");
   const zero = await w.call("progress_ticket_add", { title: "Ticket 01: Button", estimateMinutes: 0 });
   assert.equal(zero.isError, true);
   assert.match(zero.text!, /^--estimate must be a whole number of minutes, like 90\./);

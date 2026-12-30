@@ -7,17 +7,17 @@ description: Keep the Paseo Progress dashboard live with the Progress tools or t
 
 The user watches a live dashboard in Paseo for this worktree. Keep it live: record each change the moment it happens, so the dashboard is a side effect of the work. Write every line for a product manager, in plain words.
 
-Use the Progress tools when you have them. Paseo hands them to agents when the user turns on Paseo tools. Claude Code hides their inputs until you load them, and a compacted conversation loses what you loaded. So before your first update, and again after each compaction, load them all in one `ToolSearch` call with `max_results` 11 and this query:
+Run the `paseo-progress` command from inside the worktree. `paseo-progress --help` is the reference for every command and flag.
+
+Only an agent without a shell uses the Progress tools, which Paseo hands out when the user turns on Paseo tools. They take the same values and print the same answers: `--estimate` is `estimateMinutes`, `--waits-for` is `waitsFor`, and `question answer Q7 A` is `id` and `choice`. Claude Code hides their inputs until you load them, all in one `ToolSearch` call with `max_results` 11 and this query:
 
 ```text
 select:mcp__paseo__progress_show,mcp__paseo__progress_start,mcp__paseo__progress_ticket_add,mcp__paseo__progress_ticket_update,mcp__paseo__progress_question_ask,mcp__paseo__progress_question_answer,mcp__paseo__progress_deliverable_add,mcp__paseo__progress_activity_add,mcp__paseo__progress_ticker,mcp__paseo__progress_finish,mcp__paseo__paseo_progress
 ```
 
-Without the tools, run the `paseo-progress` command from inside the worktree. When a tool call says the tool isn't found, use the command for the rest of that reply.
-
-The tools and the command take the same values and print the same answers. The steps below use the command's words: `--estimate` is `estimateMinutes` in the tools, `--waits-for` is `waitsFor`, and `question answer Q7 A` is `id` and `choice`. `paseo-progress --help` is the reference for every command and flag.
-
 ## 1. Set up
+
+When your task names your ticket, it is on the board already: update that one and skip this step.
 
 Run `show` and continue an open run for this job. A Finished run is closed, so `start` a new one. It prints the questions still open from before: withdraw each of yours that no longer matters with `question remove <id>`. Then add every ticket in order:
 
@@ -43,16 +43,13 @@ Move each ticket through `--status working --stage Build`, then the stages `Revi
 - A ticket past its estimate with no update turns stuck. Keep its stage current, or raise its `--estimate`.
 - A run can hold other agents' tickets. Update your own, the ones you added or were given, and leave the others as they are.
 - `--status blocked` and `stuck set` are for things outside the run, like a service that's down or missing access.
+- `ticket update` works from any folder: when the board there has no ticket of yours with that id, your own on another board is changed.
 - Put this in a subagent's prompt, with the ticket id filled in. While you wait on it, its updates are the dashboard's only sign the work is moving:
 
   ```text
-  Record progress on the Paseo dashboard as you work. Use the Progress tools if you
-  have them (search your tools for progress_), otherwise the paseo-progress command.
-  If a tool call says the tool isn't found, use the command for the rest of that reply.
-  - at each new stage: progress_ticket_update with id T03 and stage <stage>,
-    or: paseo-progress ticket update T03 --stage <stage>
-  - between stages:    progress_ticker with "<what you are doing now>",
-    or: paseo-progress ticker set "<what you are doing now>"
+  Record progress on the Paseo dashboard as you work.
+  - at each new stage: paseo-progress ticket update T03 --stage <stage>
+  - between stages:    paseo-progress ticker set "<what you are doing now>"
   ```
 
 Done when each of your tickets is done or skipped, or waits on a question.
