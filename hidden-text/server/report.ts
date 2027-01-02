@@ -159,7 +159,11 @@ const parameters = (params: Obj) =>
     name,
     value: name === "betas" && Array.isArray(value) ? value.join("\n") : typeof value === "object" ? stable(value) : String(value),
   }));
-const paramsOf = (request: Request) => new Map(parameters(request.params).map(({ name, value }) => [name, value]));
+const paramsOf = (request: Request) =>
+  new Map([
+    ...parameters(request.params).map(({ name, value }) => [name, value] as const),
+    ...request.withheld.map((name) => [name, "（插件改过这个参数，会话文件没有存内容；抓到的值在“会话文件没有记的字段”里）"] as const),
+  ]);
 
 const numbers = (list: number[]) => `${list.slice(0, 8).join("、")}${list.length > 8 ? " …" : ""}`;
 
@@ -592,7 +596,9 @@ export function buildReport(records: Records, context: Context): Built {
     });
   }
   const requestIds = new Set(records.requests.map((request) => request.id));
-  const orphans = records.replies.filter((reply) => !reply.requestRef || !requestIds.has(reply.requestRef));
+  // The reply to a request that a plugin changed names no request. One of them answers each, unless it failed.
+  let unnamed = records.requests.filter((request) => request.asSent).length;
+  const orphans = records.replies.filter((reply) => (reply.requestRef ? !requestIds.has(reply.requestRef) : unnamed-- <= 0));
   if (records.requests.length && orphans.length) {
     problems.push({ level: "warning", text: `${orphans.length} 次回复找不到对应的请求记录（最早 ${orphans[0]!.time}），那些请求里发了什么不知道。` });
   }

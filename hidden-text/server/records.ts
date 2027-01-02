@@ -24,6 +24,10 @@ export type Request = {
   shapeHash: string;
   messages: string[];
   cacheControl: { path: (string | number)[]; value: unknown }[];
+  /** Parameters a plugin changed: what was sent is not in the file, only that it was changed. */
+  withheld: string[];
+  /** Recorded from the body that went out, as a plugin had changed it. The reply then does not name its request. */
+  asSent: boolean;
   missing: string[];
   missingShape: boolean;
   missingBase: boolean;
@@ -54,7 +58,7 @@ export type Records = {
   badLines: number[];
   versions: string[];
   requests: Request[];
-  shapes: Map<string, { system: any[]; tools: any[] }>;
+  shapes: Map<string, { system: any[]; tools: any[]; noTools?: boolean }>;
   messages: Map<string, { message: Message; source: Source; time: string }>;
   attachments: Attachment[];
   snapshots: { time: string; sections: string[]; beforeRequest: number }[];
@@ -185,6 +189,8 @@ export function createRecordReader() {
       shapeHash: row.shapeHash,
       messages,
       cacheControl: row.cacheControl ?? [],
+      withheld: asArray(row.withheld).map(String),
+      asSent: row.asSent === true,
       missing: messages.filter((hash) => !records.messages.has(hash)),
       missingShape: !records.shapes.has(row.shapeHash),
       missingBase: Boolean(row.base) && !base,
@@ -251,7 +257,8 @@ export function createRecordReader() {
     const body: Record<string, string> = {};
     for (const [key, value] of Object.entries(request.params)) if (value !== undefined) body[key] = stable(value);
     body.system = shapePart(request, "system");
-    body.tools = shapePart(request, "tools");
+    // A continued request that is recorded as sent has none, not an empty list.
+    if (!request.asSent || !records.shapes.get(request.shapeHash)!.noTools) body.tools = shapePart(request, "tools");
     const keys = [...Object.keys(body), "messages"].toSorted();
     const at = keys.indexOf("messages");
     const member = (key: string) => `${JSON.stringify(key)}:${body[key]}`;
@@ -332,7 +339,7 @@ export function createRecordReader() {
     const type = row.type;
     if (type === "api-request-shape") {
       if (typeof row.shapeHash !== "string" || !row.shape?.system) unreadable("api-request-shape（字段和认识的格式不同）");
-      else records.shapes.set(row.shapeHash, { system: asArray(row.shape.system), tools: asArray(row.shape.tools) });
+      else records.shapes.set(row.shapeHash, { system: asArray(row.shape.system), tools: asArray(row.shape.tools), noTools: !row.shape.tools });
     } else if (type === "api-request-blob") {
       if (typeof row.hash !== "string" || !row.message?.role) unreadable("api-request-blob（字段和认识的格式不同）");
       else add(row.message, "blob", "", row.hash);
@@ -352,7 +359,8 @@ export function createRecordReader() {
       if (data.sent) records.sideCalls.push({ source: data.source ?? "?", model: data.sent.model ?? "", time });
       return;
     }
-    if (data.type === "prompt_snapshot") {
+    // the second is the name for one that a later render has replaced
+    if (data.type === "prompt_snapshot" || data.type === "former_snapshot") {
       records.snapshots.push({ time, sections: asArray(data.systemPrompt).filter((s) => typeof s === "string"), beforeRequest: records.requests.length });
     }
     records.attachments.push({
