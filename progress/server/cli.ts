@@ -460,7 +460,7 @@ const commands: Record<string, Command> = {
   },
   "deliverable add": {
     usage: `deliverable add "<title>" <path or http(s) URL> [--ticket <id>] [--kind ${DELIVERABLE_KINDS.join("|")}]`,
-    summary: `Add something the user can review. Paths are relative to where you run the command. Prints its id (D1, D2, ...). An HTML deliverable opens in Paseo's sandboxed preview, which blocks everything from the web, so put its CSS in the page and embed images as data URIs. In the preview, storage APIs and navigator.clipboard throw an error. The alert, confirm, prompt and window.open calls and form submits do nothing. One syntax error stops a whole script.`,
+    summary: `Add something the user can review. Paths are relative to where you run the command. Prints its id (D1, D2, ...); the same path or URL again updates that entry. An HTML deliverable opens in Paseo's sandboxed preview, which blocks everything from the web, so put its CSS in the page and embed images as data URIs. In the preview, storage APIs and navigator.clipboard throw an error. The alert, confirm, prompt and window.open calls and form submits do nothing. One syntax error stops a whole script.`,
     options: { ticket: { type: "string" }, kind: { type: "string" } },
     run({ positionals, values, state, cwd, root }) {
       const title = required(positionals[0], "deliverable title");
@@ -472,17 +472,20 @@ const commands: Record<string, Command> = {
       }
       const isUrl = URL_PATTERN.test(target);
       if (isUrl && !/^https?:\/\//i.test(target)) throw new UsageError("Only http(s) URLs are supported; give local files as a path.");
-      const id = state.nextIds.deliverable;
+      const path = isUrl ? undefined : rootRelative(target, cwd, root);
+      // The same file or link again renames its entry; the list holds each once.
+      const listed = state.dashboard.deliverables.find((candidate) => (isUrl ? candidate.url === target : candidate.path === path));
+      const id = listed?.id ?? state.nextIds.deliverable;
       return {
         event: {
           type: "deliverable.add",
           id,
           title,
-          ...(isUrl ? { url: target } : { path: rootRelative(target, cwd, root) }),
-          ticket: ticket?.id,
+          ...(isUrl ? { url: target } : { path }),
+          ticket: ticket?.id ?? listed?.ticketId,
           kind: (kind as (typeof DELIVERABLE_KINDS)[number] | undefined) ?? guessKind(target, isUrl, cwd),
         },
-        message: `Added ${id}: ${title}`,
+        message: `${listed ? "Updated" : "Added"} ${id}: ${title}`,
       };
     },
   },

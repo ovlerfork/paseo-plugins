@@ -122,7 +122,8 @@ function hasNewDeliverable(own: ParsedLine[], deliverables: Set<string>): boolea
 // unfinished task keeps the finished parts of it, which `partOfOpenTask` tells
 // by the agent that opened a ticket. An open question, an answer still to be
 // sent or a flagged blocker keeps its ticket, and a restore or a new
-// deliverable keeps it until it is updated again.
+// deliverable keeps it until it is updated again. Deliverables stay when their
+// ticket goes: the user opens them long after the work is finished.
 function linesToClear(
   run: ParsedLine[],
   { clearedBefore, newest, now, partOfOpenTask }: { clearedBefore: boolean; newest: Map<number, ProgressEvent>; now: Date; partOfOpenTask: PartOfOpenTask },
@@ -141,7 +142,8 @@ function linesToClear(
   const lines = linesByTicket(run);
   const finished = dashboard.tickets.filter((ticket) => isSettled(ticket) && !held.has(ticket.id)).map((ticket) => lines.get(ticket.id)!);
   const deliverables = new Set(dashboard.deliverables.map(({ id }) => id));
-  return [...finished.filter((own) => !isRestored(own) && !hasNewDeliverable(own, deliverables)), ...removedLines(run, newest)].flat();
+  const gone = finished.filter((own) => !isRestored(own) && !hasNewDeliverable(own, deliverables)).flat();
+  return [...gone.filter(({ event }) => !event.type.startsWith("deliverable.")), ...removedLines(run, newest).flat()];
 }
 
 export interface Clearing {

@@ -321,6 +321,8 @@ export function reduceProgress(
         if (!tickets.delete(event.id)) issues.push({ line, reason: `unknown ticket ${event.id}` });
         break;
       case "deliverable.add":
+        // One added again is the newest.
+        deliverables.delete(event.id);
         deliverables.set(event.id, {
           id: event.id,
           title: event.title,

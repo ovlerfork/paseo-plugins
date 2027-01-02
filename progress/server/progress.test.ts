@@ -2620,7 +2620,7 @@ test("finished tickets leave a shared run by themselves, and unfinished work sta
       ["T03", "done"],
     ],
   );
-  assert.deepEqual([ids(dashboard.activity), ids(dashboard.deliverables), ids(dashboard.questions.open)], [["A2"], ["D2"], ["Q1"]]);
+  assert.deepEqual([ids(dashboard.activity), ids(dashboard.deliverables), ids(dashboard.questions.open)], [["A2"], ["D2", "D1"], ["Q1"]]);
   assert.deepEqual(dashboard.issues, []);
   assert.match((await w.runAs("two", "ticket", "add", "Ticket 05", "--estimate", "30")).text, /^Added T05/, "a cleared id is not handed out again");
 });
@@ -2678,12 +2678,33 @@ test("a deliverable recorded after its ticket finished shows until the ticket is
   assert.deepEqual(cleanBoard((await w.dashboard()).dashboard), [["T01", "T02", "T03"], ["A3", "A2", "A1"], []]);
   w.at(22);
   await w.runAs("one", "ticket", "update", "T01", "--status", "done");
-  assert.deepEqual(ids((await w.dashboard()).dashboard.deliverables), ["D2"]);
+  const after = (await w.dashboard()).dashboard;
+  assert.deepEqual([ids(after.tickets), ids(after.deliverables)], [["T02", "T03"], ["D3", "D2", "D1"]]);
   w.at(23);
   await w.runAs("one", "deliverable", "add", "Third report", "https://example.com/4", "--ticket", "T04");
   assert.deepEqual(ids((await w.dashboard()).dashboard.tickets), ["T02", "T03", "T04"]);
   await w.runAs("one", "deliverable", "remove", "D4");
   assert.deepEqual(ids((await w.dashboard()).dashboard.tickets), ["T02", "T03"]);
+});
+
+test("a cleared ticket's deliverable stays, once, through restoring it and adding it again", async (t) => {
+  const w = await sharedRun(t);
+  w.at(20);
+  await w.runAs("one", "ticket", "restore", "T01");
+  w.at(21);
+  await w.runAs("one", "ticket", "update", "T01", "--status", "done");
+  const file = await readFile(join(w.store, "progress.jsonl"), "utf8");
+  assert.equal(file.split("https://example.com/1").length - 1, 1, "restoring writes no second line for it");
+  assert.equal((await w.runAs("two", "deliverable", "add", "Final report", "https://example.com/1")).text, "Updated D1: Final report");
+  const { dashboard } = await w.dashboard();
+  assert.deepEqual(
+    dashboard.deliverables.map(({ id, title, ticketId }) => [id, title, ticketId]),
+    [
+      ["D1", "Final report", "T01"],
+      ["D2", "Draft", "T02"],
+    ],
+  );
+  assert.deepEqual(dashboard.issues, []);
 });
 
 test("a cleared ticket that is removed stays removed", async (t) => {

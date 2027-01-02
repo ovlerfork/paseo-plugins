@@ -187,7 +187,10 @@ export async function appendProgress<T>(
         const lines = clearedTicketLines(readOfCleared(), id);
         const [ticket] = reduceProgress({ events: lines, issues: [] }, now()).dashboard.tickets;
         if (!ticket) return undefined;
-        back.push(...lines.map(({ event }) => event));
+        // A deliverable stayed when its ticket was cleared; only a file written before 1.24.0 lacks one.
+        const held = heldIdLines(run);
+        const here = new Set(run.flatMap(({ line, event }) => (event.type === "deliverable.add" && !held.has(line) ? [event.id] : [])));
+        back.push(...lines.flatMap(({ event }) => (event.type === "deliverable.add" && here.has(event.id) ? [] : [event])));
         dashboard.tickets.push(ticket);
         return ticket;
       },
