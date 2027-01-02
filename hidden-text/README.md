@@ -1,0 +1,47 @@
+# Hidden Text
+
+A panel for a Claude Code agent that shows what Claude Code sent the model and the chat doesn't show: the system prompt, the reminders and attachments, the tool descriptions, sub-agents' prompts and the request parameters. Texts appear word for word. Labels are in Chinese.
+
+Open it from the **隐藏文本** pill above the message box, or from Command Center with **打开隐藏文本面板**.
+
+| Tab            | What it holds                                                                                                       |
+| -------------- | ------------------------------------------------------------------------------------------------------------------- |
+| 限制           | Sentences that forbid or limit something, picked by wording, under the section they come from.                      |
+| 系统提示       | The system prompt of the latest request, section by section.                                                        |
+| 插入对话的内容 | Everything Claude Code added to the conversation, in order, with the request, the time and the message it followed. |
+| 工具说明       | Each tool's description and input schema.                                                                           |
+| 请求参数       | Model, betas, thinking, effort and the other parameters.                                                            |
+| 变化           | What differs between one request and the next, as a line diff.                                                      |
+| 没有记录的     | Requests the session file leaves out, and what is known about text the server adds.                                 |
+
+The first filter separates Claude Code's own text from yours and the project's: `CLAUDE.md`, hooks, skills, agents and MCP servers. A sub-agent picker shows each sub-agent's own requests.
+
+## Where it comes from
+
+Claude Code records each request it sends in the session file (`api-request` rows). The plugin rebuilds every request from those rows and checks it against the digest Claude Code stored. The panel reports a request that doesn't match, a missing record, an unreadable line and a file with no request records. It reads the file as it grows, calls no model and needs no network. It works for old sessions.
+
+Checked against Claude Code 2.1.358. Section names and the conditions shown under them were measured on that version. For a newer version the panel says its list of unrecorded requests may be out of date.
+
+## The request recorder
+
+Some requests never reach the session file: the session title, the auto mode safety check, compaction's instruction, web search, hook checks and a few more. To catch them the plugin writes a small Claude Code plugin into its data folder and adds it to `CLAUDE_CODE_PLUGIN_DIRS` for Claude agents that Paseo opens from then on. It listens to Claude Code's `http.fetch` event and:
+
+- keeps request bodies sent to `/v1/messages`, never headers, which carry your sign-in;
+- keeps the system prompt, tool definitions, parameters and the messages after the last reply, but only the size of tool results, images and documents;
+- passes every request on unchanged.
+
+Captures stay in `~/.paseo/plugin-data/hidden-text/captures/`, one folder per session. Nothing deletes them. Agents that were already open, and agents you start outside Paseo, are not recorded. Claude Code stops loading this kind of plugin when its server flag `tengu_plugin_hooks_modules` is off, and the panel says so.
+
+## Text the server adds
+
+Text the server adds after it receives a request is in no file on your computer. The 没有记录的 tab lists the pieces seen in tests, marked as not from your session, and points at places in the session's thinking that mention a reminder no recorded text explains.
+
+## Install
+
+Needs Paseo 0.23.0 or later. Enable plugins in **Settings → Plugins**, then:
+
+```sh
+paseo plugin add git:https://github.com/ovlerfork/paseo-plugins.git:hidden-text
+```
+
+Plugin code is trusted and unsandboxed: the server part reads your Claude Code session files on the Paseo host.

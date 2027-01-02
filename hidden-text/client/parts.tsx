@@ -9,7 +9,7 @@ export const mono = () => (Platform.OS === "ios" ? "Menlo" : "monospace");
 
 export const ORIGINS: Record<Origin, string> = {
   claude: "Claude Code 自带",
-  yours: "你的文件",
+  yours: "你或项目的文件",
   hook: "你的 hook",
   extension: "你装的扩展/清单",
   environment: "环境信息",

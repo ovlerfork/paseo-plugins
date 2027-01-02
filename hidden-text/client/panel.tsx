@@ -189,7 +189,27 @@ function rows(report: Report, tab: Tab, whose: Whose, load: Load, colors: Colors
       ),
     });
   }
-  out.push(title("side", "这个会话里发生过、但只记了头部的旁路调用"));
+  const captured = report.captured;
+  out.push(title("captured", `记录插件抓到、会话文件里没有的请求（${captured.unrecorded.length}）`));
+  out.push(
+    note(
+      "captured-how",
+      captured.total
+        ? `本会话抓到 ${captured.total} 个请求，其中 ${captured.matched} 个会话文件里也有。只记正文，不记请求头。`
+        : "这个会话没有抓到请求：记录插件只对装好这个面板之后由 Paseo 打开的 agent 生效，子代理的记录里也不单独列。",
+    ),
+  );
+  for (const [index, call] of captured.unrecorded.entries()) {
+    out.push(title(`captured-${index}`, `${call.kind} · ${time(call.time)} · ${call.model}`));
+    out.push(note(`captured-${index}-params`, call.params.map((param) => `${param.name}=${param.value.slice(0, 120)}`).join("  ")));
+    out.push(...call.texts.map((id, at) => card(id, `captured-${index}-${at}`)));
+  }
+  if (captured.billing)
+    out.push(title("billing", "每个请求开头的计费头（会话文件里没有。版本号后几位每个请求不同，这里是最后抓到的一个）"), {
+      key: "billing-text",
+      node: <Body text={captured.billing} colors={colors} />,
+    });
+  out.push(title("side", "会话记录里只记了头部的旁路调用"));
   if (!report.sideCalls.length) out.push(note("side-none", "没有记到。标题生成等调用连头部也不记，见下面。"));
   out.push(
     ...report.sideCalls.map((call, index) => note(`side-${index}`, `${call.source}（${call.model}）${call.count} 次，最近 ${time(call.last)}。正文未记录。`)),

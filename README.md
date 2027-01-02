@@ -11,6 +11,7 @@ Plugins for [Paseo](https://paseo.sh). Each plugin lives in its own directory an
 | <img src="https://raw.githubusercontent.com/stevecastaneda/paseo-plugins/main/progress/icon.png" alt="" width="24" height="24" align="center"> [progress](progress/README.md)                         | A live progress dashboard per worktree, drawn from a file agents write with the Progress tools on Paseo 0.14 and later, or the `paseo-progress` command. |
 | <img src="https://raw.githubusercontent.com/stevecastaneda/paseo-plugins/main/playwright-pulse/icon.png" alt="" width="24" height="24" align="center"> [playwright-pulse](playwright-pulse/README.md) | A live dashboard for a worktree's Playwright test run, with each failure's screenshot, video and trace.                                                  |
 | <img src="https://raw.githubusercontent.com/stevecastaneda/paseo-plugins/main/shell-yeah/icon.png" alt="" width="24" height="24" align="center"> [shell-yeah](shell-yeah/README.md)                   | `/sh` runs a command as you, with live output in the chat that the agent sees only if you send it. Commands the agent hands you get a Run button.        |
+| [hidden-text](hidden-text/README.md)                                                                                                                                                                  | What Claude Code sent the model and the chat doesn't show, in a panel per agent.                                                                         |
 
 ## Install
 
@@ -100,6 +101,14 @@ See [Shell Yeah](shell-yeah/README.md) for details.
 
 ```bash
 paseo plugin add npm:@stevecastaneda/paseo-shell-yeah
+```
+
+## hidden-text
+
+A panel for a Claude Code agent with the system prompt, reminders, tool descriptions and request parameters that Claude Code sent the model and the chat doesn't show, word for word. It is not published to npm, so install it from Git. See [Hidden Text](hidden-text/README.md) for details.
+
+```bash
+paseo plugin add git:https://github.com/ovlerfork/paseo-plugins.git:hidden-text
 ```
 
 ## Contributing

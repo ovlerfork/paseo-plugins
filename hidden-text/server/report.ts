@@ -1,7 +1,8 @@
 // Turns the records of one session file into what the panel shows. Every piece of every
 // recorded request ends up in one of the lists, unless it is your typed text, Claude's
 // reply or a tool result, which the conversation shows.
-import type { Change, DiffLine, Group, Occurrence, Origin, Problem, Report, Sign, TextEntry } from "../shared/rpc.ts";
+import type { CaptureReport, Change, DiffLine, Group, Occurrence, Origin, Problem, Report, Sign, TextEntry } from "../shared/rpc.ts";
+import type { Captures } from "./capture.ts";
 import { diffLines } from "./diff.ts";
 import { sha256, stable, textsOf, type Attachment, type Message, type Obj, type Records, type Request, type Writer } from "./records.ts";
 import { restrictions } from "./restrictions.ts";
@@ -11,6 +12,12 @@ export type Context = {
   appended: string[];
   /** Skills and agents that are files of yours, not built into Claude Code. */
   own: Set<string>;
+  /** What the recorder kept of this session. */
+  captures?: Captures;
+  /** When an agent was opened with the recorder, if it was. */
+  armedAt?: string;
+  /** The server has switched off the kind of Claude Code plugin the recorder is. */
+  recorderOff?: boolean;
 };
 
 export type Built = Pick<
@@ -29,24 +36,48 @@ export type Built = Pick<
   | "changes"
   | "signs"
   | "sideCalls"
+  | "captured"
 > & { full: Map<string, string> };
 
 const MEASURED_VERSION = "2.1.358";
 
-const SECTION_TITLES: [RegExp, string][] = [
+// Title and, where Claude Code sends a section only sometimes, the condition, as measured
+// on 2.1.358. The names in brackets are the program's own.
+const SECTION_TITLES: [RegExp, string, string?][] = [
   [/^x-anthropic-billing-header/, "计费头"],
   [/^You are (Claude Code|a Claude agent|an interactive)/, "身份声明"],
-  [/^\s*You are an agent working/, "总体行为说明"],
-  [/If asked to build a copy of someone else's video game/, "仿制游戏与版权角色的限制（original_works）"],
-  [/^Do build original games/, "原创游戏的限制，旧写法（original_games）"],
-  [/^Don't create sexual visual content/, "色情内容与真人照片的限制（model_guidance）"],
+  [/^\s*You are an agent working/, "总体行为说明（intro）"],
+  [
+    /If asked to build a copy of someone else's video game/,
+    "仿制游戏与版权角色的限制（original_works）",
+    "只发给 Sonnet 5.6。服务器开关 tengu_linked_lagoon 为 false 时不发。",
+  ],
+  [/^Do build original games/, "原创游戏的限制，旧写法（original_games）", "只发给 Opus 5.5、Fable 5.2、Mythos 5.2。"],
+  [
+    /^Don't create sexual visual content/,
+    "色情内容与真人照片的限制（model_guidance）",
+    "只发给 Opus 5.6 和 Sonnet 5.6（Opus 4.0、4.1 按 Opus 5.6 处理）。订阅登录才发，API key 登录不发。",
+  ],
+  [/^The user knows their situation better/, "不要轻易拒绝正当工作（legitimate_work）", "只发给 Sonnet 5.6。"],
   [/^IMPORTANT: Assist with authorized security testing/, "安全测试的限制"],
-  [/^The training of /, "训练中加入的能力限制"],
+  [/^The training of /, "训练中限制了 AI 研发能力的说明（llm_rnd_capabilities）", "发给 Fable 5.2、Mythos 5.2、Opus 5.6、Sonnet 5.6。"],
+  [/^(For actions that are hard to reverse|Sending content to an external service publishes)/, "对外发布和难撤回的操作要谨慎（action_caution）"],
+  [/^You must treat information you learn about the user/, "用户信息保密（user_privacy）", "服务器开关 tengu_prancy_pebble 为 false 时不发。"],
+  [/^When you use a pronoun for someone/, "代词用法（pronouns）"],
+  [/^When you have enough information to act/, "信息够了就动手（act_dont_rederive）", "服务器开关 tengu_cedar_lantern 为 false 时不发。"],
+  [/^Do not use the Agent tool, workflows/, "少开子代理的限制（opus5_reduced_delegation）"],
+  [/^You are operating autonomously/, "自主运行、用户不在场（autonomy_append）"],
+  [/^The reasoning effort setting changes/, "effort 设置的含义（heron_brook）"],
+  [/^# Delivering work/, "怎样交付工作（delivering_work_max）"],
+  [/^# Writing for the user/, "给用户写的文字怎样写（willow_tern）"],
+  [/^# Finishing work/, "什么时候才算做完（finishing_work）"],
+  [/^# Corrections/, "不要过度自我更正（overcorrection）"],
+  [/^# Memory, notes and feedback/, "记忆与反馈的补充规则（notes_and_feedback）"],
   [/^# Harness/, "运行环境规则"],
-  [/^# Memory/, "记忆功能说明"],
+  [/^# (auto )?[Mm]emory/, "记忆功能说明（memory）"],
   [/^# Environment/, "环境信息"],
-  [/^# Context management/, "上下文管理"],
-  [/^# Session-specific guidance/, "本会话说明"],
+  [/^# Context management/, "上下文管理（context_management）"],
+  [/^# Session-specific guidance/, "本会话说明（session_guidance）"],
   [/^# Scratchpad/, "临时目录说明"],
   [/^# Language/, "语言设置"],
   [/^# MCP Server Instructions/, "MCP 服务器的说明"],
@@ -57,7 +88,7 @@ const ATTACHMENTS: Record<string, [string, Origin]> = {
   model: ["模型说明", "environment"],
   date: ["日期", "environment"],
   session_context: ["会话信息（邮箱等）", "environment"],
-  instructions: ["你的指令文件（CLAUDE.md、AGENTS.md、记忆）", "yours"],
+  instructions: ["指令文件（你的和项目的 CLAUDE.md、AGENTS.md、记忆）", "yours"],
   hook_additional_context: ["hook 添加的内容", "hook"],
   hook_success: ["hook 的输出", "hook"],
   hook_blocking_error: ["hook 的拦截信息", "hook"],
@@ -83,6 +114,8 @@ const ATTACHMENTS: Record<string, [string, Origin]> = {
   read_truncation_notice: ["读取内容被截断的提示", "claude"],
   compact_file_reference: ["压缩后保留的文件提示", "claude"],
   unknown_command_fallback: ["不认识的命令提示", "claude"],
+  remote_session_change: ["提交和 PR 的署名说明", "claude"],
+  advisor_tool: ["advisor 工具的说明", "claude"],
 };
 
 const WRITERS: Record<Exclude<Writer, "typed">, string> = {
@@ -122,13 +155,12 @@ const bare = (text: string) => /^<system-reminder>\n?([\s\S]*?)\n?<\/system-remi
 
 const pretty = (value: unknown) => (typeof value === "string" ? value : JSON.stringify(value, null, 2));
 
-const paramsOf = (request: Request) =>
-  new Map<string, string>(
-    Object.entries(request.params).map(([name, value]) => [
-      name,
-      name === "betas" && Array.isArray(value) ? value.join("\n") : typeof value === "object" ? stable(value) : String(value),
-    ]),
-  );
+const parameters = (params: Obj) =>
+  Object.entries(params).map(([name, value]) => ({
+    name,
+    value: name === "betas" && Array.isArray(value) ? value.join("\n") : typeof value === "object" ? stable(value) : String(value),
+  }));
+const paramsOf = (request: Request) => new Map(parameters(request.params).map(({ name, value }) => [name, value]));
 
 const numbers = (list: number[]) => `${list.slice(0, 8).join("、")}${list.length > 8 ? " …" : ""}`;
 
@@ -192,7 +224,7 @@ export function buildReport(records: Records, context: Context): Built {
     const first = short(piece.split("\n", 1)[0]!, 40);
     const title = titled?.[1] ?? first;
     let origin: Origin = piece.startsWith("# Environment") ? "environment" : "claude";
-    const notes: string[] = [];
+    const notes: string[] = titled?.[2] ? [`发送条件（2.1.358 上测得）：${titled[2]}`] : [];
     const appended = context.appended.find((prompt) => prompt.trim() && piece.includes(prompt.trim()));
     if (appended) {
       if (piece === appended.trim()) origin = "yours";
@@ -569,7 +601,39 @@ export function buildReport(records: Records, context: Context): Built {
     problems.push({ level: "info", text: `会话用的 Claude Code ${newer.join(", ")} 比测过的 ${MEASURED_VERSION} 新，“没有记录的”清单可能过时。` });
   }
 
+  // --- requests only the recorder saw ---------------------------------------
+
+  const captures = context.captures ?? { total: 0, matched: 0, billing: null, unrecorded: [] };
+  const captured: CaptureReport = {
+    total: captures.total,
+    matched: captures.matched,
+    billing: captures.billing,
+    unrecorded: captures.unrecorded.map((call) => {
+      const texts = [
+        ...call.system.map((text) => addText("record", "claude", `${call.kind}：系统提示`, call.kind, "system", text)),
+        ...call.messages.map((message) => addText("record", "claude", `${call.kind}：发出的消息`, call.kind, message.role, message.text)),
+        ...(call.tools && call.tools !== "[]" ? [addText("record", "claude", `${call.kind}：工具定义`, call.kind, "tool", call.tools)] : []),
+      ];
+      for (const id of texts) entries.get(id)!.times += 1;
+      return { time: new Date(call.at).toISOString(), kind: call.kind, model: call.model, params: parameters(call.params), texts };
+    }),
+  };
+  if (context.recorderOff) {
+    problems.push({
+      level: "warning",
+      text: "本机缓存的服务器开关 tengu_plugin_hooks_modules 现在是 false，Claude Code 不加载请求记录插件，会话记录之外的请求抓不到。",
+    });
+  }
+  const armedAt = context.armedAt;
+  if (armedAt && !captures.total && records.requests.some((request) => request.time > armedAt)) {
+    problems.push({ level: "warning", text: "这个 agent 开着请求记录插件，但一个请求都没抓到。Claude Code 更新后插件可能失效了，“没有记录的”里缺这部分。" });
+  }
+  if (captures.total && !captures.matched && records.requests.length) {
+    problems.push({ level: "warning", text: "抓到的请求和会话记录一个都对不上，记录格式可能变了，“抓到的请求”里会混进本来有记录的。" });
+  }
+
   return {
+    captured,
     versions: records.versions,
     requestCount: records.requests.length,
     verified: count("ok"),

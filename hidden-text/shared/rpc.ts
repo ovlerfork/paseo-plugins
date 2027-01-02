@@ -68,6 +68,25 @@ export type Problem = z.infer<typeof problem>;
 export const sign = z.object({ time: z.string(), quote: z.string(), verdict: z.string(), unexplained: z.boolean() });
 export type Sign = z.infer<typeof sign>;
 
+export const captures = z.object({
+  /** Requests the recorder kept for this session, and how many of them the session file has too. */
+  total: z.number(),
+  matched: z.number(),
+  /** The first system block of every request, which the session file never holds. */
+  billing: z.string().nullable(),
+  /** The others, with their texts. */
+  unrecorded: z.array(
+    z.object({
+      time: z.string(),
+      kind: z.string(),
+      model: z.string(),
+      params: z.array(z.object({ name: z.string(), value: z.string() })),
+      texts: z.array(z.string()),
+    }),
+  ),
+});
+export type CaptureReport = z.infer<typeof captures>;
+
 export const report = z.object({
   path: z.string(),
   modifiedAt: z.string(),
@@ -88,6 +107,7 @@ export const report = z.object({
   params: z.array(z.object({ name: z.string(), value: z.string() })),
   changes: z.array(change),
   signs: z.array(sign),
+  captured: captures,
   sideCalls: z.array(z.object({ source: z.string(), model: z.string(), count: z.number(), last: z.string() })),
   subagents: z.array(z.object({ id: z.string(), label: z.string() })),
 });
