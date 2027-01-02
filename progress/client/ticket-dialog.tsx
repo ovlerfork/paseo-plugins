@@ -5,10 +5,11 @@ import { Text, View } from "react-native";
 import type { Dashboard, Liveness, Ticket } from "../shared/dashboard";
 import { answerLabel } from "../shared/questions";
 import { formatClientMinutes, formatClientTimeOfDay, formatClientWorkDone, timelineLabel } from "./i18n";
-import { lineCount, type Unit } from "../shared/units";
+import { onBoard } from "../shared/levels";
+import { lineCount, type LogLine, type Unit } from "../shared/units";
 import { type Link, ticketStory, type TimelineStep } from "../shared/ticket-story";
 import { type Attachment, AttachmentList, deliverableAttachment, ticketSourceAttachment } from "./attachments";
-import { StackedDialog } from "./dialog-stack";
+import { type DialogTree, StackedDialog } from "./dialog-stack";
 import { LogList } from "./log";
 import { IconSwap } from "./motion";
 import { QuestionState } from "./questions";
@@ -35,7 +36,10 @@ export function TicketDialogs({
   liveness,
   compact,
   context,
+  tree,
 }: {
+  // The whole list, so an Activity line can be followed to another ticket.
+  tree?: DialogTree;
   colors: Colors;
   openKey: string | null;
   // The ticket of `openKey`, undefined once it is gone.
@@ -58,6 +62,7 @@ export function TicketDialogs({
       questions={shown ? [...shown.dashboard.questions.open, ...shown.dashboard.questions.answered] : []}
       dashboard={shown?.dashboard}
       unit={shown}
+      tree={tree}
       now={now}
       liveness={liveness}
       compact={compact}
@@ -79,7 +84,11 @@ export function TicketStoryView({
   onOpenQuestion,
   onOpenAgent,
   onOpenWorkspace,
+  onOpenLine,
+  onOpenTicket,
 }: {
+  onOpenLine(line: LogLine, unit?: Unit): void;
+  onOpenTicket(unit: Unit): void;
   colors: Colors;
   dashboard: Dashboard;
   ticket: Ticket;
@@ -153,7 +162,18 @@ export function TicketStoryView({
             label: m.activity,
             icon: "Activity",
             count: lineCount([unit]),
-            content: <LogList colors={colors} place={`dialog ${unit.key}`} lines={unit.log} units={unit.parts} now={now} />,
+            content: (
+              <LogList
+                colors={colors}
+                place={`dialog ${unit.key}`}
+                lines={unit.log}
+                units={unit.parts}
+                unit={unit}
+                now={now}
+                onOpenLine={onOpenLine}
+                onOpenTicket={onOpenTicket}
+              />
+            ),
           },
         ]
       : story.activity.length
@@ -166,7 +186,28 @@ export function TicketStoryView({
               content: (
                 <View>
                   {story.activity.map((entry) => (
-                    <View key={entry.id} style={{ flexDirection: "row", gap: 12, paddingVertical: 4 }}>
+                    <PressableRow
+                      key={entry.id}
+                      colors={colors}
+                      onSurface1
+                      accessibilityRole="button"
+                      accessibilityLabel={m.openItem(entry.text)}
+                      onPress={() =>
+                        onOpenLine(
+                          {
+                            kind: "activity",
+                            key: onBoard(context.workspaceDirectory, entry.id),
+                            id: entry.id,
+                            at: entry.at,
+                            text: entry.text,
+                            board: context.workspaceDirectory,
+                            dashboard,
+                          },
+                          unit,
+                        )
+                      }
+                      style={{ flexDirection: "row", gap: 12, paddingVertical: 4, paddingHorizontal: 4, marginHorizontal: -4, borderRadius: 4 }}
+                    >
                       <Text style={{ flex: 1, color: colors.foreground, fontSize: 13, lineHeight: 19 }}>
                         {entry.text}
                         <LinkNote colors={colors} link={entry.link} />
@@ -174,7 +215,7 @@ export function TicketStoryView({
                       <Text style={{ color: colors.foregroundMuted, fontSize: 12, lineHeight: 19, fontVariant: ["tabular-nums"] }}>
                         {formatClientTimeOfDay(locale, entry.at, now)}
                       </Text>
-                    </View>
+                    </PressableRow>
                   ))}
                 </View>
               ),
@@ -315,14 +356,29 @@ export function agentTitle(raw: string | null, fallback: string): string {
 
 // Whose ticket it is, by its chat title. Pressing it opens that chat. Shown only while Paseo knows the agent; an archived one
 // leaves nothing to open. Its state shows only when it needs the user.
-function AgentRow({ colors, agentId, onOpen }: { colors: Colors; agentId: string; onOpen?(agentId: string): void }) {
+// With `recordedTitle`, one Paseo no longer lists still shows by that name.
+export function AgentRow({
+  colors,
+  agentId,
+  recordedTitle,
+  onOpen,
+}: {
+  colors: Colors;
+  agentId: string;
+  recordedTitle?: string | null;
+  onOpen?(agentId: string): void;
+}) {
   const { messages: m } = useProgressLanguage();
   const agent = useAgent(agentId, (snapshot) => ({
     title: snapshot.title,
     needsPermission: snapshot.requiresAttention && snapshot.attentionReason === "permission",
     hasError: snapshot.status === "error",
   }));
-  if (!agent) return null;
+  if (!agent && !recordedTitle) return null;
+  if (!agent) {
+    const name = agentTitle(recordedTitle!, m.untitledAgent);
+    return <PlaceRow colors={colors} icon="Bot" name={name} alert={null} action="" accessibilityLabel={name} />;
+  }
   const title = agentTitle(agent.title, m.untitledAgent);
   const alert = agent.needsPermission ? { text: m.permissionNeeded, danger: false } : agent.hasError ? { text: m.agentError, danger: true } : null;
   return (

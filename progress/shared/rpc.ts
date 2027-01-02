@@ -1,6 +1,7 @@
 import { defineRpc, defineSubscription } from "@getpaseo/plugin";
 import { z } from "zod";
 import type { Cleared, Dashboard } from "./dashboard.ts";
+import { ENTRY_KINDS, type EntryChange, type EntryFacts } from "./entry.ts";
 import type { Levels } from "./levels.ts";
 import type { Question } from "./questions.ts";
 import type { WhatsNew } from "./whats-new.ts";
@@ -44,6 +45,22 @@ export const getCleared = defineRpc({
   name: "progress.cleared",
   input: z.object({ workspaceDirectory: z.string().min(1) }),
   output: z.custom<Dashboard>(),
+});
+
+// What an Activity line opens to. `agent` wrote it, `said` is the last thing
+// that agent had written to its chat by then.
+export type EntryDetail = {
+  agent: { id: string; title: string | null } | null;
+  changes: EntryChange[];
+  earlier: EntryFacts["earlier"];
+  said: { at: string; text: string } | null;
+};
+
+// `board` is the worktree root of the board the line is on.
+export const getEntry = defineRpc({
+  name: "progress.entry",
+  input: z.object({ board: z.string().min(1), kind: z.enum(ENTRY_KINDS), id: z.string().min(1), at: z.string().min(1) }),
+  output: z.custom<EntryDetail>(),
 });
 
 // `questions` and `stuck` count what the workspace's panel shows, the tasks in other worktrees included.

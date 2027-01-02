@@ -40,7 +40,10 @@ interface Sqlite {
     path: string,
     options: { readOnly: true },
   ) => {
-    prepare(sql: string): { get(id: string): Record<string, string | null> | undefined };
+    prepare(sql: string): {
+      get(...values: string[]): Record<string, string | null> | undefined;
+      all(...values: string[]): Array<Record<string, string | null>>;
+    };
     close(): void;
   };
 }

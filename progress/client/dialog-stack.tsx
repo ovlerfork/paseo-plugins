@@ -2,15 +2,16 @@ import type { PluginWorkspacePanelProps } from "@getpaseo/plugin/client";
 import { Icon, Modal } from "@getpaseo/plugin/client/ui";
 import React, { useEffect, useRef, useState } from "react";
 import { isPage } from "../shared/attachments";
-import type { Dashboard, Liveness, Question } from "../shared/dashboard";
+import { type Dashboard, type Liveness, type Question, EMPTY_DASHBOARD } from "../shared/dashboard";
 import { type Attachment, attachmentIcon, isPreviewable, useAttachmentOpener } from "./attachments";
 import { NarrowProvider } from "./narrow";
 import { BackButton, galleryFiles, PreviewContent } from "./preview";
 import { previewKind } from "../shared/attachments";
 import { QuestionView } from "./questions";
 import { TicketStoryView } from "./ticket-dialog";
-import { ProgressLanguageProvider } from "./language";
-import type { Unit } from "../shared/units";
+import { ProgressLanguageProvider, useProgressLanguage } from "./language";
+import { findUnit, type LogLine, type Unit } from "../shared/units";
+import { EntryView } from "./entry";
 
 type Colors = PluginWorkspacePanelProps["theme"]["colors"];
 type AttachmentContext = { workspaceId: string; workspaceDirectory: string; navigation?: PluginWorkspacePanelProps["navigation"] };
@@ -18,10 +19,19 @@ type AttachmentContext = { workspaceId: string; workspaceDirectory: string; navi
 // What the dialog is showing. A preview keeps the files beside it for Previous and Next,
 // and whether its image fills the window. `leftFullScreen` puts focus back on the
 // Full screen button; it lives here because leaving can remount the preview.
-export type Step =
-  | { kind: "ticket"; id: string }
+// `board` is the worktree root a step reads from, when it isn't the dialog's own.
+export type Step = { board?: string } & (
+  | { kind: "ticket"; id: string; unitKey?: string }
   | { kind: "question"; id: string }
-  | { kind: "preview"; attachment: Attachment; group: Attachment[]; fullScreen: boolean; leftFullScreen?: boolean };
+  | { kind: "entry"; line: LogLine; unitKey?: string }
+  | { kind: "preview"; attachment: Attachment; group: Attachment[]; fullScreen: boolean; leftFullScreen?: boolean }
+);
+
+// The tickets and boards an Activity line can lead to.
+export interface DialogTree {
+  units: Unit[];
+  boards: Array<{ root: string; dashboard: Dashboard }>;
+}
 
 // Paseo gives each dialog its own backdrop, so opening a second one darkens
 // the screen while the first fades out; steps swap content inside this one instead.
@@ -32,6 +42,7 @@ export function StackedDialog({
   questions = [],
   dashboard,
   unit,
+  tree,
   now,
   liveness = "running",
   compact = false,
@@ -45,12 +56,14 @@ export function StackedDialog({
   dashboard?: Dashboard;
   // The ticket it opened on, with its parts.
   unit?: Unit;
+  tree?: DialogTree;
   now: number;
   liveness?: Liveness;
   // Paseo's phone-sized layout; the ticket's tabs scroll sideways there.
   compact?: boolean;
   context: AttachmentContext;
 }) {
+  const { messages: m } = useProgressLanguage();
   // Paseo's Modal keeps drawing its content while it fades out, so closing keeps the steps.
   const [steps, setSteps] = useState<Step[]>(root ? [root] : []);
   const rootKey = root ? stepKey(root) : null;
@@ -61,10 +74,13 @@ export function StackedDialog({
   }
   // The list an attachment was opened from, so its preview can step through the rest.
   const group = useRef<Attachment[]>([]);
-  const push = (step: Step) => setSteps((current) => [...current, step]);
+  // What opens from a step reads the same board, unless it names another.
+  const push = (step: Step) => setSteps((current) => [...current, { board: current.at(-1)?.board, ...step }]);
   const replaceTop = (step: Step) => setSteps((current) => [...current.slice(0, -1), step]);
+  const top = steps.at(-1);
+  const stepContext = top?.board ? { ...context, workspaceDirectory: top.board } : context;
   const opener = useAttachmentOpener({
-    ...context,
+    ...stepContext,
     onPreview: (attachment) => push({ kind: "preview", attachment, group: galleryFiles(group.current), fullScreen: false }),
   });
   const openAttachment = (attachment: Attachment, from: Attachment[]) => {
@@ -86,11 +102,22 @@ export function StackedDialog({
         context.navigation!.openWorkspace({ workspaceId });
       }
     : undefined;
-  const top = steps.at(-1);
   const back = steps.length > 1 ? () => setSteps((current) => current.slice(0, -1)) : undefined;
 
-  const ticket = top?.kind === "ticket" ? dashboard?.tickets.find((candidate) => candidate.id === top.id) : undefined;
-  const question = top?.kind === "question" ? questions.find((candidate) => candidate.id === top.id) : undefined;
+  // The ticket a step is about, as the list has it now.
+  const key = top?.kind === "ticket" || top?.kind === "entry" ? top.unitKey : undefined;
+  const stepUnit = key ? findUnit(tree?.units ?? (unit ? [unit] : []), key) : undefined;
+  const boardNow =
+    top?.board && top.board !== context.workspaceDirectory
+      ? (tree?.boards.find((candidate) => candidate.root === top.board)?.dashboard ?? stepUnit?.dashboard)
+      : dashboard;
+  const ticketUnit = key ? stepUnit : unit;
+  const ticketBoard = key ? stepUnit?.dashboard : dashboard;
+  const ticket = top?.kind === "ticket" ? ticketBoard?.tickets.find((candidate) => candidate.id === top.id) : undefined;
+  const entry = top?.kind === "entry" ? top : undefined;
+  const entryBoard = entry ? (boardNow ?? entry.line.dashboard) : EMPTY_DASHBOARD;
+  const stepQuestions = top?.board && boardNow ? [...boardNow.questions.open, ...boardNow.questions.answered] : questions;
+  const question = top?.kind === "question" ? stepQuestions.find((candidate) => candidate.id === top.id) : undefined;
   const preview = top?.kind === "preview" ? top : undefined;
   const setFullScreen = (on: boolean) => preview && replaceTop({ ...preview, fullScreen: on, leftFullScreen: !on });
   // The ticket or question it opened on went away (answered elsewhere, or a new run): close rather than show a blank dialog.
@@ -105,8 +132,18 @@ export function StackedDialog({
     if (rootMissing) onClose();
   }, [rootMissing]);
   const [previewLong, setPreviewLong] = useState(false);
-  const title = ticket ? `${ticket.id} · ${ticket.title}` : question ? `${question.id} · ${question.title}` : preview ? preview.attachment.title : "";
-  const icon = ticket ? "ListChecks" : question ? "MessageCircleQuestion" : preview ? attachmentIcon(preview.attachment) : "ListChecks";
+  const title = ticket
+    ? `${ticket.id} · ${ticket.title}`
+    : question
+      ? `${question.id} · ${question.title}`
+      : preview
+        ? preview.attachment.title
+        : entry
+          ? m.activity
+          : "";
+  const icon = question ? "MessageCircleQuestion" : preview ? attachmentIcon(preview.attachment) : entry ? "Activity" : "ListChecks";
+  const openLine = (line: LogLine, on?: Unit) => push({ kind: "entry", line, unitKey: on?.key, board: line.board });
+  const openUnit = (on: Unit) => push({ kind: "ticket", id: on.ticket.id, unitKey: on.key, board: on.board });
 
   return (
     <Modal
@@ -132,7 +169,7 @@ export function StackedDialog({
                 colors={colors}
                 attachment={preview.attachment}
                 workspaceId={context.workspaceId}
-                workspaceDirectory={context.workspaceDirectory}
+                workspaceDirectory={stepContext.workspaceDirectory}
                 onOpenOnHost={() => {
                   onClose();
                   void opener.openOnHost(preview.attachment);
@@ -158,16 +195,34 @@ export function StackedDialog({
               />
             ) : (
               <>
-                {ticket && dashboard ? (
-                  <TicketStoryView
+                {back && (ticket || entry) ? <BackButton colors={colors} onPress={back} /> : null}
+                {entry ? (
+                  <EntryView
                     colors={colors}
-                    dashboard={dashboard}
+                    line={entry.line}
+                    unit={stepUnit}
+                    dashboard={entryBoard}
+                    now={now}
+                    onOpenTicket={openUnit}
+                    onOpenQuestion={(id) => push({ kind: "question", id })}
+                    onOpenAttachment={openAttachment}
+                    onOpenAgent={openAgent}
+                  />
+                ) : null}
+                {ticket && ticketBoard ? (
+                  <TicketStoryView
+                    // Each ticket keeps its own chosen tab.
+                    key={`${top?.board ?? ""} ${ticket.id}`}
+                    colors={colors}
+                    dashboard={ticketBoard}
                     ticket={ticket}
-                    unit={unit}
+                    unit={ticketUnit}
+                    onOpenLine={openLine}
+                    onOpenTicket={openUnit}
                     now={now}
                     liveness={liveness}
                     compact={compact}
-                    context={context}
+                    context={stepContext}
                     onOpenAgent={openAgent}
                     onOpenWorkspace={openWorkspace}
                     onOpenAttachment={openAttachment}
@@ -179,7 +234,7 @@ export function StackedDialog({
                     colors={colors}
                     question={question}
                     now={now}
-                    root={context.workspaceDirectory}
+                    root={stepContext.workspaceDirectory}
                     onAnswered={back ?? onClose}
                     onOpenAttachment={openAttachment}
                   >
@@ -220,5 +275,6 @@ export function useFileDialog({ colors, now, context, onLeave }: { colors: Color
 }
 
 function stepKey(step: Step): string {
-  return step.kind === "preview" ? `preview:${step.attachment.ref}` : `${step.kind}:${step.id}`;
+  if (step.kind === "preview") return `preview:${step.attachment.ref}`;
+  return step.kind === "entry" ? `entry:${step.line.key}:${step.line.at}` : `${step.kind}:${step.id}`;
 }

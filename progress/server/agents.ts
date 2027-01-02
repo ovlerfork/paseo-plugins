@@ -9,7 +9,7 @@ import { openDatabaseToRead } from "./system.ts";
 const PARENT_LABEL = "paseo.parent-agent-id";
 type Labels = Record<string, string>;
 
-function openDatabase() {
+export function openPaseoDatabase() {
   return openDatabaseToRead(join(process.env.PASEO_HOME || join(homedir(), ".paseo"), "paseo.db"));
 }
 
@@ -49,7 +49,7 @@ const labelsRead = new Map<string, { updatedAt: string; labels: Labels }>();
 // Paseo's record of these agents and of every agent above them. An agent
 // Paseo doesn't list is left out.
 export function readAgents(ids: Iterable<string>, recorded = NOTHING_RECORDED): Map<string, AgentRecord> {
-  const database = openDatabase();
+  const database = openPaseoDatabase();
   try {
     // Archiving an agent need not move updated_at, so only its labels go by that.
     const query = database.prepare(
@@ -107,7 +107,7 @@ export function agentRecords(ids: Iterable<string | undefined>, inRun: Recorded,
 
 // The worktrees Paseo made, removed ones too, each with the checkout it came from.
 export function paseoWorktrees(): Array<{ root: string; main: string }> {
-  const database = openDatabase();
+  const database = openPaseoDatabase();
   try {
     const sql = `SELECT json_group_array(json_object('root', json_extract(record_json, '$.worktreeRoot'), 'main', json_extract(record_json, '$.mainRepoRoot'))) AS list
       FROM workspaces WHERE json_extract(record_json, '$.kind') = ?`;
@@ -128,7 +128,7 @@ export function paseoWorktrees(): Array<{ root: string; main: string }> {
 // Paseo keeps every agent it ever had in paseo.db (0.23.0 on), thousands of
 // them, so only the agents on the way up are read, each by its id.
 export function partOf(self: string, writers: Iterable<string>, recorded = NOTHING_RECORDED): Set<string> | null {
-  const database = openDatabase();
+  const database = openPaseoDatabase();
   try {
     const query = database.prepare("SELECT json_extract(record_json, '$.labels') AS labels FROM agents WHERE id = ?");
     const read = new Map<string, Labels | null>();

@@ -170,6 +170,10 @@ export interface ProgressMessages {
   toggleParts: (open: boolean, title: string) => string;
   // Lines of the activity log.
   toggleLog: (open: boolean, title: string) => string;
+  changedField: Record<"status" | "stage" | "title" | "estimate" | "waitsFor" | "source" | "owner", string>;
+  cleared: string;
+  earlierWording: string;
+  saidBefore: (time: string) => string;
   logAsked: (id: string, title: string) => string;
   logAnswered: (id: string, title: string, choice: string) => string;
   logDeliverable: (title: string) => string;

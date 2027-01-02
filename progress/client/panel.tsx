@@ -26,12 +26,13 @@ import {
 } from "../shared/dashboard";
 import type { Levels } from "../shared/levels";
 import { unsent } from "../shared/questions";
-import { buildTree, findUnit, lineCount } from "../shared/units";
+import { buildTree, findUnit, type LogLine, lineCount } from "../shared/units";
 import { minutesSince } from "../shared/format";
 import { clientHeadline, formatClientMinutes, formatClientWorkDone } from "./i18n";
 import { markPanelOpened } from "../shared/rpc";
 import { useDashboard } from "./dashboard-query";
 import { TicketDialogs } from "./ticket-dialog";
+import { StackedDialog } from "./dialog-stack";
 import { LogList } from "./log";
 import { TabStrip } from "./tabs";
 import { Fold, UnitList, unitLiveness } from "./units";
@@ -248,6 +249,9 @@ function DashboardView({
   const attachmentContext = { workspaceId, workspaceDirectory, navigation };
   const [openTicket, setOpenTicket] = useState<string | null>(null);
   const openUnit = openTicket ? findUnit(tree.units, openTicket) : undefined;
+  // The Activity line that is open.
+  const [openLine, setOpenLine] = useState<{ line: LogLine; unitKey?: string } | null>(null);
+  const dialogTree = { units: tree.units, boards };
   // Questions of other worktrees are asked and answered on their own board.
   const asking = boards.filter(({ dashboard: { questions } }) => questions.open.length || questions.answered.some((question) => unsent(question).length));
   return (
@@ -400,6 +404,17 @@ function DashboardView({
                 liveness={openUnit ? unitLiveness(openUnit, agentRunning) : liveness}
                 compact={compact}
                 context={attachmentContext}
+                tree={dialogTree}
+              />
+              <StackedDialog
+                colors={colors}
+                root={openLine ? { kind: "entry", ...openLine, board: openLine.line.board } : null}
+                onClose={() => setOpenLine(null)}
+                tree={dialogTree}
+                now={now}
+                liveness={liveness}
+                compact={compact}
+                context={attachmentContext}
               />
             </Card>
           </Presence>
@@ -417,7 +432,17 @@ function DashboardView({
                     icon: "Activity",
                     count: lines,
                     empty: m.noActivity,
-                    content: <LogList colors={colors} place={workspaceId} lines={tree.log} units={tree.units} now={now} />,
+                    content: (
+                      <LogList
+                        colors={colors}
+                        place={workspaceId}
+                        lines={tree.log}
+                        units={tree.units}
+                        now={now}
+                        onOpenLine={(line, unit) => setOpenLine({ line, unitKey: unit?.key })}
+                        onOpenTicket={(unit) => setOpenTicket(unit.key)}
+                      />
+                    ),
                   },
                   {
                     id: "answered",

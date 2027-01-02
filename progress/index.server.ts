@@ -1,5 +1,6 @@
 import type { PluginServerContext } from "@getpaseo/plugin/server";
 import { handleGetAttention, handleGetCleared, handleGetDashboard, handleListFolders, handleMarkPanelOpened, handleSetHistoryFolder } from "./server/dashboard";
+import { handleGetEntry } from "./server/entry";
 import { handleWatchInbox, startNotifying } from "./server/inbox";
 import { handleInstallLauncher, handleLauncherStatus } from "./server/launcher";
 import { handleCanOpenOnHost, handleOpenDeliverable, handlePreviewDeliverable, handleReadDeliverablePiece } from "./server/open";
@@ -19,6 +20,7 @@ import {
   getAddressees,
   getCleared,
   getDashboard,
+  getEntry,
   getLauncherStatus,
   getSkillStatus,
   getToolsStatus,
@@ -40,6 +42,7 @@ import { displaySettings, questionSettings } from "./shared/settings";
 export default async function contribute(server: PluginServerContext) {
   server.handle(getDashboard, handleGetDashboard);
   server.handle(getCleared, handleGetCleared);
+  server.handle(getEntry, handleGetEntry);
   server.handle(getAttention, handleGetAttention);
   server.handle(answerQuestion, handleAnswerQuestion);
   server.handle(getAddressees, handleGetAddressees);

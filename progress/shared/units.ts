@@ -27,7 +27,9 @@ export interface Unit {
   below: { done: number; total: number; working: Ticket[]; questions: number; stuck: number };
 }
 
-export type LogLine = { key: string; at: string } & (
+// `id` is that of what the line is about: a ticket, question, activity and so
+// on, on the board of `board`, which is `dashboard`.
+export type LogLine = { key: string; at: string; id: string; board: string; dashboard: Dashboard } & (
   | { kind: "opened" | "change"; change: TicketChange }
   | { kind: "asked" | "answered"; question: Question }
   | { kind: "deliverable" | "activity" | "stuck" | "finished"; text: string }
@@ -111,7 +113,7 @@ export function buildTree(root: string, dashboard: Dashboard, levels: Levels): T
   for (const [board, shown] of boards) {
     const keyOf = (kind: string, { id, ticketId }: { id: string; ticketId?: string }) =>
       (ticketId ? onBoard(board, ticketId) : levels.untagged[`${kind} ${onBoard(board, id)}`]) ?? "";
-    for (const { on, line } of linesOf(shown, keyOf)) (units.get(on)?.log ?? loose).push({ ...line, key: onBoard(board, line.key) });
+    for (const { on, line } of linesOf(shown, keyOf)) (units.get(on)?.log ?? loose).push({ ...line, key: onBoard(board, line.key), board, dashboard: shown });
     for (const question of shown.questions.open) units.get(keyOf("question", question))?.questions.push(question);
     for (const item of shown.stuck) units.get(onBoard(board, item.ticketId ?? ""))?.stuck.push(item);
   }
@@ -222,29 +224,32 @@ function progressOf(units: Unit[], all: Unit[], startedAt: string | undefined): 
   };
 }
 
+// A line before it says which board it is on.
+type BoardLine = LogLine extends infer Line ? (Line extends LogLine ? Omit<Line, "board" | "dashboard"> : never) : never;
+
 // Everything a board records, each with the key of the ticket it is about.
 function linesOf(
   { tickets, questions, deliverables, activity, stuck, run }: Dashboard,
   keyOf: (kind: string, item: { id: string; ticketId?: string }) => string,
-): Array<{ on: string; line: LogLine }> {
-  const lines: Array<{ on: string; line: LogLine }> = [];
+): Array<{ on: string; line: BoardLine }> {
+  const lines: Array<{ on: string; line: BoardLine }> = [];
   for (const { id, history } of tickets) {
     history.forEach((change, index) => {
       // Only a stage that was cleared.
       if (index && !change.status && !change.stage && !change.note) return;
-      lines.push({ on: keyOf("ticket", { id, ticketId: id }), line: { key: `${id}.${index}`, at: change.at, kind: index ? "change" : "opened", change } });
+      lines.push({ on: keyOf("ticket", { id, ticketId: id }), line: { key: `${id}.${index}`, id, at: change.at, kind: index ? "change" : "opened", change } });
     });
   }
   for (const question of [...questions.open, ...questions.answered]) {
     const on = keyOf("question", question);
-    lines.push({ on, line: { key: question.id, at: question.askedAt, kind: "asked", question } });
-    if (question.answer) lines.push({ on, line: { key: `${question.id}.answer`, at: question.answer.at, kind: "answered", question } });
+    lines.push({ on, line: { key: question.id, id: question.id, at: question.askedAt, kind: "asked", question } });
+    if (question.answer) lines.push({ on, line: { key: `${question.id}.answer`, id: question.id, at: question.answer.at, kind: "answered", question } });
   }
   for (const item of deliverables)
-    lines.push({ on: keyOf("deliverable", item), line: { key: item.id, at: item.addedAt, kind: "deliverable", text: item.title } });
-  for (const item of activity) lines.push({ on: keyOf("activity", item), line: { key: item.id, at: item.at, kind: "activity", text: item.text } });
+    lines.push({ on: keyOf("deliverable", item), line: { key: item.id, id: item.id, at: item.addedAt, kind: "deliverable", text: item.title } });
+  for (const item of activity) lines.push({ on: keyOf("activity", item), line: { key: item.id, id: item.id, at: item.at, kind: "activity", text: item.text } });
   for (const item of stuck)
-    if (item.kind === "manual") lines.push({ on: keyOf("stuck", item), line: { key: item.id, at: item.since, kind: "stuck", text: item.reason } });
-  if (run?.finished) lines.push({ on: "", line: { key: "finished", at: run.finished.at, kind: "finished", text: run.finished.outcome } });
+    if (item.kind === "manual") lines.push({ on: keyOf("stuck", item), line: { key: item.id, id: item.id, at: item.since, kind: "stuck", text: item.reason } });
+  if (run?.finished) lines.push({ on: "", line: { key: "finished", id: "finished", at: run.finished.at, kind: "finished", text: run.finished.outcome } });
   return lines;
 }
