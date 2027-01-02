@@ -359,7 +359,8 @@ export function createRecordReader() {
       if (data.sent) records.sideCalls.push({ source: data.source ?? "?", model: data.sent.model ?? "", time });
       return;
     }
-    if (data.type === "prompt_snapshot") {
+    // the second is the name for one that a later render has replaced
+    if (data.type === "prompt_snapshot" || data.type === "former_snapshot") {
       records.snapshots.push({ time, sections: asArray(data.systemPrompt).filter((s) => typeof s === "string"), beforeRequest: records.requests.length });
     }
     records.attachments.push({
