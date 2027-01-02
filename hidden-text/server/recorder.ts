@@ -1,12 +1,20 @@
 // Puts the recorder plugin in this plugin's data folder and has the Claude Code agents
 // Paseo starts load it.
 import type { PluginServerContext } from "@getpaseo/plugin/server";
+import { readFile } from "node:fs/promises";
 import { delimiter, join } from "node:path";
 import { HOOKS_JSON, PLUGIN_MANIFEST, hookSource } from "./capture-hook.ts";
 import { writeOwnFile } from "./system.ts";
 
 export const capturesFolder = (dataDir: string) => join(dataDir, "captures");
 export const armedFile = (dataDir: string, agentId: string) => join(dataDir, "armed", `${agentId.replace(/[^\w-]/g, "")}.json`);
+
+/** When the agent was last opened with the recorder. */
+export const armedAt = (dataDir: string, agentId: string) =>
+  readFile(armedFile(dataDir, agentId), "utf8").then(
+    (text) => Date.parse(JSON.parse(text).at),
+    () => undefined,
+  );
 
 export async function writeRecorder(dataDir: string) {
   const plugin = join(dataDir, "recorder");

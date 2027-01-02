@@ -19,7 +19,7 @@ let last: { path: string; open: Open } | null = null;
 // One read at a time: two must not feed one reader the same lines.
 let running: Promise<unknown> = Promise.resolve();
 
-async function locate(agentId: string, { paseo }: PluginHandlerContext) {
+export async function locate(agentId: string, { paseo }: Pick<PluginHandlerContext, "paseo">) {
   const handle = paseo.agents.ref(agentId);
   await handle.refresh();
   const agent = handle.current();
@@ -58,13 +58,8 @@ async function ownNames(folders: string[]) {
 }
 
 /** Whether the flags Claude Code has cached switch off the recorder's kind of plugin. */
-async function recorderOff(settings: string) {
-  const text = await readFile(settings, "utf8").catch(() => "");
-  try {
-    return JSON.parse(text).cachedGrowthBookFeatures?.tengu_plugin_hooks_modules === false;
-  } catch {
-    return false;
-  }
+export async function recorderOff(settings: string) {
+  return /"tengu_plugin_hooks_modules":\s*false/.test(await readFile(settings, "utf8").catch(() => ""));
 }
 
 async function agentPrompt(folders: string[], type: string) {

@@ -34,7 +34,17 @@ Some fields of a request body have no copy in the session file, on requests the 
 
 Captures stay in `~/.paseo/plugin-data/hidden-text/captures/`, one folder per session. Each text is stored once however many requests carry it. Each request also lists its messages by hash, which adds up in a long session that sends its whole history every time. Nothing deletes captures. Agents that were already open, and agents you start outside Paseo, are not recorded.
 
-The panel says when a capture is missing or only partly written, for example after the disk filled up, and counts the requests in the session file that the recorder did not get. Claude Code stops loading this kind of plugin when its server flag `tengu_plugin_hooks_modules` is off, and the panel says that too.
+The panel says when a capture is missing or only partly written, for example after the disk filled up, and counts the requests in the session file that the recorder did not get.
+
+## When the Claude Code plugins do not take effect
+
+Anthropic can stop Claude Code plugins of this kind from loading, with the server flag `tengu_plugin_hooks_modules`. Claude Code says so only in a session that had them loaded when the flag changed, in a message Paseo does not show. Later sessions say nothing. So this plugin checks each turn of an agent the recorder was added to, as soon as the turn's first request is in the session file:
+
+- whether the recorder wrote anything since the turn began;
+- if the host has the plugin that marks automatic text (`/etc/paseo-mods/claude-code/plugin`), whether the text Claude Code added in this turn carries the marks;
+- whether the flags Claude Code saved on the host say that plugins are off.
+
+When something is wrong, the 隐藏文本 pill above the composer turns into a warning that names it, and Paseo sends one notification when the first agent is affected. The pill goes back to normal after a turn in which everything works. A reload of this plugin forgets the warning until the agent's next turn. The check reads files and does not depend on the Claude Code plugins or on the flag.
 
 ## Text the server adds
 

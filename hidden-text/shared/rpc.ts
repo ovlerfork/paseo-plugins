@@ -1,4 +1,4 @@
-import { defineRpc } from "@getpaseo/plugin";
+import { defineRpc, defineSubscription } from "@getpaseo/plugin";
 import { z } from "zod";
 
 /** Whose text it is. */
@@ -140,4 +140,22 @@ export const readText = defineRpc({
   name: "hidden-text.text",
   input: z.object({ ...target, id: z.string(), offset: z.number().int().min(0).default(0) }),
   output: z.object({ text: z.string(), length: z.number(), nextOffset: z.number().nullable() }),
+});
+
+/** What was wrong in a session's latest turn. */
+export const notLoaded = z.object({
+  /** The recorder did not take effect. */
+  recorder: z.boolean(),
+  /** The plugin that marks automatic text did not take effect. */
+  marking: z.boolean(),
+  /** The flags Claude Code saved on this host say that such plugins are off. */
+  switchedOff: z.boolean(),
+});
+export type NotLoaded = z.infer<typeof notLoaded>;
+
+/** The agents with something wrong in their latest turn, sent at once and on every change. */
+export const watchNotLoaded = defineSubscription({
+  name: "hidden-text.not-loaded",
+  input: z.object({}),
+  event: z.record(z.string(), notLoaded),
 });

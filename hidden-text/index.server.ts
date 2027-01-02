@@ -1,7 +1,8 @@
 import type { PluginServerContext } from "@getpaseo/plugin/server";
-import { handlers } from "./server/handlers";
-import { attachRecorder } from "./server/recorder";
-import { readReport, readText } from "./shared/rpc";
+import { handlers, locate } from "./server/handlers";
+import { watchLoaded } from "./server/loaded";
+import { armedAt, attachRecorder, capturesFolder } from "./server/recorder";
+import { readReport, readText, watchNotLoaded } from "./shared/rpc";
 
 export default async function contribute(server: PluginServerContext) {
   const handle = handlers(server.dataDir);
@@ -12,5 +13,15 @@ export default async function contribute(server: PluginServerContext) {
     console.error("The recorder could not be set up", error);
     return () => {};
   });
-  return () => stop();
+  const loaded = watchLoaded(server, {
+    locate: (agentId) => locate(agentId, server),
+    armed: (agentId) => armedAt(server.dataDir, agentId),
+    captures: capturesFolder(server.dataDir),
+    marking: "/etc/paseo-mods/claude-code/plugin",
+  });
+  server.handle(watchNotLoaded, loaded.handle);
+  return () => {
+    loaded.stop();
+    stop();
+  };
 }
