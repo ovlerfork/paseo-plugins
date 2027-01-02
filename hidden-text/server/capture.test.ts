@@ -5,7 +5,7 @@ import { dirname, join } from "node:path";
 import { test, type TestContext } from "node:test";
 import { hookSource } from "./capture-hook.ts";
 import { readCaptures, recordedRequests } from "./capture.ts";
-import { createRecordReader } from "./records.ts";
+import { createRecordReader, sha256, stable } from "./records.ts";
 import { buildReport } from "./report.ts";
 import { session } from "./session.fixture.ts";
 
@@ -303,4 +303,40 @@ test("a field the session file has no copy of is shown, also on a request it doe
   assert.match(report.full.get(about!.id)!, /"permission_mode": "auto"/);
   assert.doesNotMatch(report.full.get(about!.id)!, /Bash/);
   assert.deepEqual([rules!.origin, rules!.restrictions], ["yours", ['deny {"rule":"Bash(rm *)","source":"user"}']]);
+});
+
+const edits = (...names: string[]) => ({ edits: names.map((type) => ({ type })) });
+
+test("a request that a plugin changed is the recorded one, and shows what was changed", async (context) => {
+  const { folder, send } = await recorder(context);
+  await send({ ...main, context_management: edits("own", "added") });
+  // Refused in a thread, where the body has neither system prompt nor tools.
+  const thread = { type: "continue", previous_message_id: "msg_1" };
+  await send({ model: main.model, max_tokens: 10, system: [], messages: [asked], thread, context_management: edits("own", "added") });
+
+  const made = session();
+  const asSent = { asSent: true, withheld: ["context_management"] };
+  made.user("list the files");
+  made.blob({ role: "user", content: [{ type: "text", text: "list the files" }] });
+  made.request(shape);
+  Object.assign(made.rows.at(-1)!, asSent);
+  const row = structuredClone(made.rows.at(-1)!);
+  const bare = { system: [] };
+  made.push({ type: "api-request-shape", shapeHash: "bare", shape: bare });
+  const body = { ...row.params, ...bare, messages: [asked] };
+  made.push({ ...row, id: "in-thread", shapeHash: "bare", thread, cacheControl: [row.cacheControl[1]], requestDigest: sha256(stable(body)) });
+  // The reply to such a request names none.
+  made.reply(undefined as never, [{ type: "text", text: "here" }]);
+  const reader = createRecordReader();
+  for (const line of made.text().split("\n")) reader.line(line);
+  const records = reader.finish();
+  const captures = await readCaptures(folder, recordedRequests(records), "2026-01-01T00:00:00.000Z");
+  assert.deepEqual([captures.matched, captures.missed, captures.unrecorded], [2, 0, []]);
+  assert.deepEqual(
+    captures.extras.filter(({ name }) => name === "context_management").map(({ value, count }) => [value, count]),
+    [[edits("own", "added"), 2]],
+  );
+  const report = buildReport(records, { appended: [], own: new Set(), captures });
+  assert.deepEqual(report.problems, []);
+  assert.match(report.params.find(({ name }) => name === "context_management")!.value, /插件改过/);
 });

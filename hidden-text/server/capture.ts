@@ -14,6 +14,8 @@ export type Recorded = {
   /** With the words after the last reply only, which is what the first capture format kept. */
   tailKey: string;
   time: string;
+  /** Parameters the session file says a plugin changed, without their value; the keys are made without them. */
+  withheld: string[];
 };
 
 export type CapturedMessage = { role: string; text: string; origin: Origin };
@@ -111,7 +113,14 @@ export function recordedRequests(records: Records): Recorded[] {
     const name = `${previous ? "" : request.shapeHash}${stable(request.params)}`;
     let how = settings.get(name);
     if (!how) settings.set(name, (how = settingsKey(request.params, previous ? [] : (records.shapes.get(request.shapeHash)?.tools ?? []))));
-    return [{ key: requestKey(how, previous ?? system, sent), tailKey: requestKey(how, previous ?? system, tailKeys(messages)), time: request.time }];
+    return [
+      {
+        key: requestKey(how, previous ?? system, sent),
+        tailKey: requestKey(how, previous ?? system, tailKeys(messages)),
+        time: request.time,
+        withheld: request.withheld,
+      },
+    ];
   });
 }
 
@@ -159,6 +168,7 @@ export async function readCaptures(folder: string, recorded: Recorded[], armedAt
   const names = await readdir(folder).catch(() => [] as string[]);
   const known = new Set(recorded.map((request) => request.key));
   const knownTails = new Set(recorded.map((request) => request.tailKey));
+  const withheld = [...new Map(recorded.filter((request) => request.withheld.length).map((request) => [request.withheld.join(), request.withheld])).values()];
   const damaged = new Set<string>();
   const pieces = new Map<string, Promise<string>>();
   const piece = (hash: string) => {
@@ -205,6 +215,12 @@ export async function readCaptures(folder: string, recorded: Recorded[], armedAt
   const keys = new Map<string, string>();
   const settings = new Map<string, string>();
   const extras = new Map<string, Extra>();
+  const addExtra = (name: string, value: unknown, at: number) => {
+    const key = `${name}${stable(value)}`;
+    const seen = extras.get(key);
+    if (seen) seen.count++;
+    else extras.set(key, { name, value, at, count: 1 });
+  };
   for (const name of names.filter((entry) => /^\d+-[a-z0-9]+\.json$/.test(entry)).toSorted()) {
     let row: Obj;
     const system: string[] = [];
@@ -230,41 +246,51 @@ export async function readCaptures(folder: string, recorded: Recorded[], armedAt
     out.lost += Number(row.lost) || 0;
     for (const [field, value] of Object.entries(row.params ?? {})) {
       if (ON_FILE.has(field)) continue;
-      const key = `${field}${stable(value)}`;
-      const seen = extras.get(key);
-      if (seen) seen.count++;
-      else extras.set(key, { name: field, value, at: row.at, count: 1 });
+      addExtra(field, value, row.at);
     }
 
     const previous = continued(row.params?.thread);
     const identity = [...(previous ?? []), ...system];
-    const asked = `${row.tools}${stable(row.params ?? {})}`;
-    let how = settings.get(asked);
-    if (!how) {
-      let tools: Obj[] = [];
-      try {
-        if (row.tools) tools = JSON.parse(await whole(row.tools));
-      } catch {
-        // Counted with the other damaged texts.
+    let tools: Obj[] | undefined;
+    const settingsOf = async (params: Obj) => {
+      const asked = `${row.tools}${stable(params)}`;
+      let how = settings.get(asked);
+      if (how) return how;
+      if (!tools) {
+        tools = [];
+        try {
+          if (row.tools) tools = JSON.parse(await whole(row.tools)) as Obj[];
+        } catch {
+          // Counted with the other damaged texts.
+        }
       }
-      settings.set(asked, (how = settingsKey(row.params ?? {}, tools)));
+      settings.set(asked, (how = settingsKey(params, tools)));
+      return how;
+    };
+    const each =
+      row.v === 2
+        ? messages.map((message, index) => {
+            const at = `${message.role}${JSON.stringify(row.messages[index].content)}`;
+            let key = keys.get(at);
+            if (!key) keys.set(at, (key = messageKey(message.role, message.blocks)));
+            return key;
+          })
+        : tailKeys(messages.map(({ role, blocks }) => ({ role, content: blocks })));
+    // As it is, and then without what the session file leaves out of requests that a plugin changed.
+    let key = "";
+    let without: string[] = [];
+    let found = false;
+    for (const left of [[], ...withheld]) {
+      const params = Object.fromEntries(Object.entries(row.params ?? {}).filter(([field]) => !left.includes(field)));
+      const tried = requestKey(await settingsOf(params), identity, each);
+      key ||= tried;
+      found = (row.v === 2 ? known : knownTails).has(tried);
+      if (!found) continue;
+      [key, without] = [tried, left];
+      break;
     }
-    let found: boolean;
-    if (row.v === 2) {
-      const each = messages.map((message, index) => {
-        const at = `${message.role}${JSON.stringify(row.messages[index].content)}`;
-        let key = keys.get(at);
-        if (!key) keys.set(at, (key = messageKey(message.role, message.blocks)));
-        return key;
-      });
-      const key = requestKey(how, identity, each);
-      cover(`full ${key}`, row.at);
-      found = known.has(key);
-    } else {
-      const key = requestKey(how, identity, tailKeys(messages.map(({ role, blocks }) => ({ role, content: blocks }))));
-      cover(`tail ${key}`, row.at);
-      found = knownTails.has(key);
-    }
+    cover(`${row.v === 2 ? "full" : "tail"} ${key}`, row.at);
+    for (const field of without) addExtra(field, row.params[field], row.at);
     if (found) {
       out.matched++;
       continue;
