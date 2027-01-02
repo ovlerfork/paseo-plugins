@@ -96,7 +96,7 @@ export function StackedDialog({
       // The sidebar is behind the dialog.
       onClose();
       onLeave?.();
-      return;
+      return true;
     }
     // A link or a page opens outside the dialog; close first so it isn't left behind it.
     if (attachment.url || isPage(attachment)) onClose();
@@ -291,7 +291,7 @@ export function useFileDialog({ colors, now, context, onLeave }: { colors: Color
       group.current = from;
       if (opener.openAside(attachment, event)) {
         onLeave?.();
-        return;
+        return true;
       }
       if (!isPreviewable(attachment)) onLeave?.();
       void opener.open(attachment);

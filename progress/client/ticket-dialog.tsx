@@ -98,7 +98,7 @@ export function TicketStoryView({
   // Paseo's phone-sized layout.
   compact: boolean;
   context: AttachmentContext;
-  onOpenAttachment(attachment: Attachment, group: Attachment[], event?: GestureResponderEvent): void;
+  onOpenAttachment(attachment: Attachment, group: Attachment[], event?: GestureResponderEvent): boolean | void;
   onOpenQuestion(id: string): void;
   // Undefined where Paseo can't navigate to an agent.
   onOpenAgent?(agentId: string): void;

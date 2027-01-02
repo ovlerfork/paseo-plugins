@@ -38,7 +38,7 @@ type PreviewProps = {
   onCopyPath(): void;
   onBack?(): void;
   gallery?: Gallery;
-  onOpenEntry(attachment: Attachment, group: Attachment[], event?: GestureResponderEvent): void;
+  onOpenEntry(attachment: Attachment, group: Attachment[], event?: GestureResponderEvent): boolean | void;
 };
 
 // `onLong` says when the file is too tall for the dialog, so the host turns off
@@ -548,7 +548,7 @@ function FolderList({
   truncated: boolean;
   dimmed: boolean;
   root: string;
-  onOpen(attachment: Attachment, group: Attachment[], event?: GestureResponderEvent): void;
+  onOpen(attachment: Attachment, group: Attachment[], event?: GestureResponderEvent): boolean | void;
 }) {
   const { messages: m } = useProgressLanguage();
   const caption = { color: colors.foregroundMuted, fontSize: 12, lineHeight: 17 } as const;

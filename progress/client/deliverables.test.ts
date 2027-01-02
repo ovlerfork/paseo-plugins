@@ -125,3 +125,29 @@ test("with Shift a file's title and tab button put it in a tab of the right side
   press("Open D1 in a tab", false);
   assert.deepEqual(JSON.parse(JSON.stringify(calls)), [["open", file]]);
 });
+
+test("Shift on an attached page opens it in the sidebar, and through its link when the sidebar can't take it", () => {
+  const h = clientHarness(directory, {
+    react: { ...React, useContext: () => ({ locale: "en", messages: { openItem: (title: string) => title, shiftHint: "" } }) },
+    "react-native": { Platform: { OS: "web" }, View: "View", Text: "Text" },
+    "@getpaseo/plugin/client": { useRpc: () => async () => ({}) },
+    "@getpaseo/plugin/client/ui": { Icon: () => null, Markdown, useToast: () => ({}), copyText: async () => {} },
+  });
+  const { AttachmentList } = h.load("client/attachments.tsx");
+  for (const taken of [true, false]) {
+    let clicks = 0;
+    let row: Element | undefined;
+    const drawn = AttachmentList({ colors: {}, root: "/repo", attachments: [{ ref: "D1", title: "Page", path: "page.html" }], onOpen: () => taken });
+    const walk = (node: unknown) => {
+      if (Array.isArray(node)) return node.forEach(walk);
+      if (!node || typeof node !== "object") return;
+      const element = node as Element;
+      if (element.props.accessibilityLabel === "Page") row = element;
+      if (element.props.link) element.props.link.current = { querySelector: () => ({ click: () => clicks++ }) };
+      walk(element.props.children);
+    };
+    walk(drawn);
+    row!.props.onPress({ nativeEvent: { shiftKey: true } });
+    assert.equal(clicks, taken ? 0 : 1, `sidebar took it: ${taken}`);
+  }
+});

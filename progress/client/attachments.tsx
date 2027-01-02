@@ -213,8 +213,9 @@ export function AttachmentList({
   colors: Colors;
   attachments: Attachment[];
   root: string;
-  // `event` is the press, which says whether Shift was held.
-  onOpen(attachment: Attachment, group: Attachment[], event?: GestureResponderEvent): void;
+  // `event` is the press, which says whether Shift was held. True when that put
+  // the file in the sidebar.
+  onOpen(attachment: Attachment, group: Attachment[], event?: GestureResponderEvent): boolean | void;
   onSurface1?: boolean;
 }) {
   const { messages: m } = useProgressLanguage();
@@ -232,9 +233,11 @@ export function AttachmentList({
             accessibilityLabel={m.openItem(attachment.title)}
             ref={titleHint(attachment.path && !isFolder(attachment) && Platform.OS === "web" ? m.shiftHint : undefined)}
             onPress={(event) => {
-              // With Shift a page goes to the sidebar, not through its link.
-              if (!shiftHeld(event) && link && !followPageLink(link)) return;
-              onOpen(attachment, attachments, event);
+              // With Shift a page is offered to the sidebar first: its link opens it
+              // in the main area, which is for when the sidebar can't take it.
+              if (link && shiftHeld(event) && onOpen(attachment, attachments, event)) return;
+              if (link && !followPageLink(link)) return;
+              onOpen(attachment, attachments, link ? undefined : event);
             }}
             style={{
               flexDirection: "row",

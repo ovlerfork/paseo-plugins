@@ -39,7 +39,7 @@ export function EntryView({
   now: number;
   onOpenTicket(unit: Unit): void;
   onOpenQuestion(id: string): void;
-  onOpenAttachment(attachment: Attachment, group: Attachment[], event?: GestureResponderEvent): void;
+  onOpenAttachment(attachment: Attachment, group: Attachment[], event?: GestureResponderEvent): boolean | void;
   onOpenAgent?(agentId: string): void;
 }) {
   const { messages: m, locale } = useProgressLanguage();
