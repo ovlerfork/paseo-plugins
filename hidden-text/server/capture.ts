@@ -55,17 +55,24 @@ const blocksOf = (content: unknown): Obj[] => (typeof content === "string" ? [{ 
 const messageKey = (role: string, blocks: Obj[]) => sha256(stable({ role, blocks })).slice(0, 16);
 const requestKey = (system: string[], messages: string[]) => sha256(`${system.map((text) => sha256(text)).join()}|${messages.join()}`);
 
-/** The words after the last reply, as the first capture format kept them. */
-function tailKeys(messages: { role: string; content: unknown }[]) {
+/** The messages after the last reply. */
+function afterReply<M extends { role: string }>(messages: M[]) {
   let from = messages.length;
   while (from > 0 && messages[from - 1]!.role !== "assistant") from--;
-  return messages.slice(from).map(({ role, content }) =>
+  return messages.slice(from);
+}
+
+/** Their words only, which is what the first capture format kept of them. */
+const tailKeys = (messages: { role: string; content: unknown }[]) =>
+  afterReply(messages).map(({ role, content }) =>
     messageKey(
       role,
       blocksOf(content).flatMap((block) => (block.type === "text" ? [{ text: block.text }] : [])),
     ),
   );
-}
+
+/** The reply a request continues from, when the server keeps the conversation and gets only what is new. */
+const continued = (thread: Obj | null | undefined) => (thread?.type === "continue" ? [`thread:${thread.previous_message_id}`] : null);
 
 export function recordedRequests(records: Records): Recorded[] {
   const keys = new Map<string, string>();
@@ -80,7 +87,10 @@ export function recordedRequests(records: Records): Recorded[] {
       if (!key) keys.set(hash, (key = messageKey(messages[index]!.role, blocksOf(messages[index]!.content).map(slim))));
       return key;
     });
-    return [{ key: requestKey(system, each), tailKey: requestKey(system, tailKeys(messages)), time: request.time }];
+    // On the wire a continued request has neither the system prompt nor the history.
+    const previous = continued(request.thread);
+    const sent = previous ? each.slice(messages.length - afterReply(messages).length) : each;
+    return [{ key: requestKey(previous ?? system, sent), tailKey: requestKey(previous ?? system, tailKeys(messages)), time: request.time }];
   });
 }
 
@@ -188,6 +198,8 @@ export async function readCaptures(folder: string, recorded: Recorded[], armedAt
     out.total++;
     out.lost += Number(row.lost) || 0;
 
+    const previous = continued(row.params?.thread);
+    const identity = [...(previous ?? []), ...system];
     let found: boolean;
     if (row.v === 2) {
       const each = messages.map((message, index) => {
@@ -196,11 +208,11 @@ export async function readCaptures(folder: string, recorded: Recorded[], armedAt
         if (!key) keys.set(at, (key = messageKey(message.role, message.blocks)));
         return key;
       });
-      const key = requestKey(system, each);
+      const key = requestKey(identity, each);
       seen.add(key);
       found = known.has(key);
     } else {
-      const key = requestKey(system, tailKeys(messages.map(({ role, blocks }) => ({ role, content: blocks }))));
+      const key = requestKey(identity, tailKeys(messages.map(({ role, blocks }) => ({ role, content: blocks }))));
       seenTails.add(key);
       found = knownTails.has(key);
     }
@@ -210,14 +222,14 @@ export async function readCaptures(folder: string, recorded: Recorded[], armedAt
     }
 
     // The first capture format kept only what followed the last reply, and only the size of results and files.
-    let omitted: string | null = null;
+    let omitted = previous ? "这个请求接着服务器上保存的对话发出，只带了新增的消息，系统提示和之前的对话没有重发。" : null;
     if (row.v !== 2) {
       const sizes = messages.flatMap((message) => message.blocks.filter((block) => block.type !== "text").map((block) => Number(block.length) || 0));
       const parts = [
         row.messageCount > messages.length ? `请求里共 ${row.messageCount} 条消息，旧格式只存了最后 ${messages.length} 条` : "",
         sizes.length ? `另有工具结果、图片或文档 ${sizes.reduce((sum, size) => sum + size, 0)} 字符没有保存` : "",
       ].filter(Boolean);
-      omitted = parts.length ? `${parts.join("；")}。` : null;
+      if (parts.length) omitted = `${omitted ?? ""}${parts.join("；")}。`;
     }
     const said = messages.flatMap((message) =>
       message.blocks

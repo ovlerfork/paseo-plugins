@@ -161,3 +161,26 @@ test("a text over the write limit is kept whole, and the first capture format st
   assert.deepEqual([call.system, call.messages.map((message) => message.text)], [["Short."], ["Name it."]]);
   assert.match(call.omitted!, /共 7 条消息.*50 字符没有保存/);
 });
+
+test("a request that continues the server's thread sends only what is new, and is the recorded one", async (context) => {
+  const { folder, send } = await recorder(context);
+  const made = session();
+  made.user("list the files");
+  made.blob({ role: "user", content: [{ type: "text", text: "list the files" }] });
+  const first = made.request(shape);
+  made.reply(first, [{ type: "tool_use", id: "t", name: "Read", input: {} }]);
+  made.known({ role: "assistant", content: [{ type: "tool_use", id: "t", name: "Read", input: {} }] });
+  const result = { role: "user", content: [{ type: "tool_result", tool_use_id: "t", content: "a.txt" }] };
+  made.push({ type: "user", message: result, toolUseResult: {} });
+  made.known(result);
+  made.request(shape);
+  const reader = createRecordReader();
+  for (const line of made.text().split("\n")) reader.line(line);
+  const recorded = recordedRequests(reader.finish());
+  assert.equal(recorded.length, 2);
+
+  await send(main);
+  await send({ model: "claude-test", system: [billing], thread: { type: "continue", previous_message_id: "msg_1" }, messages: [result] });
+  const captures = await readCaptures(folder, recorded, "2000-01-01T00:00:00.000Z");
+  assert.deepEqual([captures.total, captures.matched, captures.missed, captures.unrecorded.length], [2, 2, 0, 0]);
+});

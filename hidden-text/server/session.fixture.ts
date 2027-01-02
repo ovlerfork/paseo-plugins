@@ -52,7 +52,7 @@ export function session() {
       querySource: options.querySource ?? "sdk",
       shapeHash,
       params,
-      thread: { type: previous ? "continue" : "create" },
+      thread: previous ? { type: "continue", previous_message_id: `msg_${replies}` } : { type: "create" },
       ...(previous ? { base: previous.id } : {}),
       keep,
       tail: history.slice(keep),
