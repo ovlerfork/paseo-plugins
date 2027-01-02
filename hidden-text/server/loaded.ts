@@ -13,8 +13,8 @@ const MARKED = "<claude-code-automatic-text";
 
 export type Evidence = { requests: number; marked: number; unmarked: number };
 
-/** What the rows a turn added to the session file say. A row still being written is left out. */
-export function evidence(rows: string): Evidence {
+/** What the rows written after `since` say. A row still being written is left out. */
+export function evidence(rows: string, since = 0): Evidence {
   const found = { requests: 0, marked: 0, unmarked: 0 };
   for (const line of rows.slice(0, rows.lastIndexOf("\n") + 1).split("\n")) {
     if (!line.includes('"api-request"') && !line.includes('"attachment"')) continue;
@@ -24,6 +24,7 @@ export function evidence(rows: string): Evidence {
     } catch {
       continue;
     }
+    if (Date.parse(row.timestamp) <= since) continue;
     if (row.type === "api-request") found.requests++;
     // A message typed while Claude works is sent as an attachment too, and stays unmarked on purpose.
     if (row.type !== "attachment" || row.attachment?.type === "queued_command" || !row.rendered?.length) continue;
@@ -73,76 +74,95 @@ type Options = {
 export function watchLoaded(server: PluginServerContext, options: Options) {
   const off = new Map<string, NotLoaded>();
   const listeners = new Set<() => void>();
-  const turns = new Map<string, { end(): Promise<void>; stop(): void }>();
+  // The latest turn of each agent. `path` and `size` are its session file and how long that was when the turn began.
+  type Turn = { path?: string; size: number; endedAt?: number; end(): Promise<void>; stop(): void };
+  const turns = new Map<string, Turn>();
+
+  // One notification when an outage starts, not one for each of the sessions open at the time: each has its own pill.
+  let outage: { at: number; switchedOff: boolean } | null = null;
+  let toldSwitchedOff = false;
+  const notify = (agentId: string, title: string, body: string) =>
+    void server.notifications.send({ title, body, open: { type: "agent", agentId } }).catch((error) => console.error("The notification was not sent", error));
+
+  function tell(agentId: string, found: NotLoaded, opened: number) {
+    const before = off.get(agentId);
+    const names = (["marking", "recorder"] as const).filter((name) => found[name]).map((name) => TEXT[name]);
+    if (!names.length) {
+      // A session from before the outage that still works does not end it. One opened since or one that failed does, and
+      // so does the flag being on again.
+      if (outage && (opened > outage.at || before?.marking || before?.recorder || (outage.switchedOff && !found.switchedOff))) outage = null;
+      if (found.switchedOff && !toldSwitchedOff) notify(agentId, "Claude Code 的服务器关掉了插件", "插件在这个对话里还有效，以后新开的对话里可能没有。");
+    } else if (!outage && !before?.marking && !before?.recorder) {
+      outage = { at: Date.now(), switchedOff: found.switchedOff };
+      const why = found.switchedOff ? "Claude Code 的服务器把插件关了。" : "";
+      notify(agentId, "Claude Code 的插件没有生效", `${names.join("、")}在这个对话里没有起作用。${why}`);
+    }
+    toldSwitchedOff = found.switchedOff;
+  }
 
   function settle(agentId: string, found: NotLoaded | null) {
     const before = off.get(agentId);
     if (found && (found.recorder || found.marking || found.switchedOff)) {
-      const first = off.size === 0;
       if (JSON.stringify(before) === JSON.stringify(found)) return;
       off.set(agentId, found);
-      // One notification when it starts, not one for each of the sessions open at the time: each has its own pill.
-      if (first) {
-        const names = (["marking", "recorder"] as const).filter((name) => found[name]).map((name) => TEXT[name]);
-        void server.notifications
-          .send({
-            title: names.length ? "Claude Code 的插件没有生效" : "Claude Code 的服务器关掉了插件",
-            body:
-              (names.length ? `${names.join("、")}在这个对话里没有起作用。` : "这个对话没有取服务器的开关，所以插件还在用。") +
-              (names.length && found.switchedOff ? "Claude Code 的服务器把插件关了。" : ""),
-            open: { type: "agent", agentId },
-          })
-          .catch((error) => console.error("The notification was not sent", error));
-      }
     } else if (!off.delete(agentId)) return;
-    for (const tell of listeners) tell();
+    for (const send of listeners) send();
   }
 
-  // Where the last turn of an agent ended, in time and in its session file. The hook for the next turn can run
-  // after that turn's first request went out, so the turn is taken to start here.
-  const ends = new Map<string, { at: number; size: number }>();
-
   const stopBefore = server.addHook("agent.turn.before", async ({ agent }) => {
-    turns.get(agent.id)?.stop();
+    const last = turns.get(agent.id);
+    last?.stop();
     const armed = await options.armed(agent.id);
     if (armed === undefined) return;
-    const last = ends.get(agent.id);
-    const since = Math.max(armed, last?.at ?? 0);
+    // This hook can run after the turn's first request went out, so the turn is taken to start where the last one ended.
+    const since = Math.max(armed, last?.endedAt ?? 0);
     let session = await options.locate(agent.id).catch(() => null); // a new session has no file yet
-    const from = last?.size ?? (session ? (await stat(session.path)).size : 0);
-    let seen = from;
+    const size = session ? (await stat(session.path)).size : 0;
+    // Read from where the last turn began: what is older than `since` does not count. A rewind goes on in a new file,
+    // which starts with a copy of the old rows, their times unchanged.
+    let from = !last ? size : session?.path === last.path ? last.size : 0;
+    let seen = -1;
     let done = false;
     let running: Promise<void> | null = null;
-    const look = async () => {
-      session ??= await options.locate(agent.id).catch(() => null);
-      if (!session || done) return;
-      const { size } = await stat(session.path);
-      if (size === seen) return;
-      seen = size;
-      const found = verdict(
-        evidence(await addedRows(session.path, from)),
-        await capturedSince(join(options.captures, session.sessionId), since),
+    const look = async (again: boolean) => {
+      if (done) return;
+      const found = again || !session ? await options.locate(agent.id).catch(() => null) : session;
+      if (!found) return;
+      if (found.path !== turn.path) {
+        if (turn.path) from = turn.size = 0;
+        turn.path = found.path;
+        seen = -1;
+      }
+      session = found;
+      const { size: now } = await stat(found.path);
+      if (now === seen) return;
+      seen = now;
+      const result = verdict(
+        evidence(await addedRows(found.path, from), since),
+        await capturedSince(join(options.captures, found.sessionId), since),
         existsSync(options.marking),
-        await recorderOff(session.settings),
+        await recorderOff(found.settings),
       );
-      if (!found || done) return;
+      if (!result || done) return;
       turn.stop();
-      settle(agent.id, found);
+      tell(agent.id, result, armed);
+      settle(agent.id, result);
     };
-    const check = () =>
-      (running ??= look()
+    const check = (again = false) =>
+      (running ??= look(again)
         .catch((error) => console.error("Could not check the plugins", error))
         .finally(() => (running = null)));
-    const turn = {
+    const turn: Turn = {
+      path: session?.path,
+      size,
       async end() {
         await running;
-        await check();
+        await check(true); // the session can have gone on in another file
         turn.stop();
       },
       stop() {
         done = true;
         unsubscribe();
-        if (turns.get(agent.id) === turn) turns.delete(agent.id);
       },
     };
     turns.set(agent.id, turn);
@@ -151,23 +171,24 @@ export function watchLoaded(server: PluginServerContext, options: Options) {
     unsubscribe.ready.catch((error) => console.error("Could not follow the conversation; the plugins are checked when the turn ends", error));
   });
   const stopAfter = server.addHook("agent.turn.after", async ({ agent }) => {
-    await turns.get(agent.id)?.end();
-    const session = await options.locate(agent.id).catch(() => null);
-    if (session) ends.set(agent.id, { at: Date.now(), size: (await stat(session.path)).size });
+    const turn = turns.get(agent.id);
+    if (!turn) return;
+    turn.endedAt = Date.now(); // before the last check, which can outlast the start of the next turn
+    await turn.end();
   });
   const forget = async ({ agent }: { agent: { id: string } }) => {
     turns.get(agent.id)?.stop();
-    ends.delete(agent.id);
+    turns.delete(agent.id);
     settle(agent.id, null);
   };
   const stopArchive = server.addHook("agent.archive.after", forget);
 
   return {
     handle(_input: object, { push, signal }: PluginSubscriptionContext<Record<string, NotLoaded>>) {
-      const tell = () => void push(Object.fromEntries(off)).catch(() => {});
-      listeners.add(tell);
-      signal.addEventListener("abort", () => listeners.delete(tell));
-      tell();
+      const send = () => void push(Object.fromEntries(off)).catch(() => {});
+      listeners.add(send);
+      signal.addEventListener("abort", () => listeners.delete(send));
+      send();
     },
     stop() {
       for (const turn of turns.values()) turn.stop();
