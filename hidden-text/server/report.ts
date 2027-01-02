@@ -605,9 +605,14 @@ export function buildReport(records: Records, context: Context): Built {
   // --- requests only the recorder saw ---------------------------------------
 
   const captures = context.captures ?? { total: 0, matched: 0, billing: null, unrecorded: [], unreadable: 0, damaged: 0, lost: 0, missed: 0 };
-  /** A reply, a tool call or its result, or words you typed: shown, but not Claude Code's text. */
-  const conversation = (message: CapturedMessage) =>
-    message.tool || records.userTexts.get(message.text.trim()) === "typed" || records.replyTexts.has(message.text.trim());
+  // A side request repeats what the main ones carried, your instruction files among it.
+  const listed = new Map([...entries.values()].map((entry) => [bare(full.get(entry.id)!.trim()), entry.origin]));
+  /** A text repeated whole stays whose it was; words you typed or Claude replied are the conversation's. */
+  const whose = ({ origin, text }: CapturedMessage): Origin => {
+    if (origin !== "claude") return origin;
+    const said = text.trim();
+    return listed.get(bare(said)) ?? (records.userTexts.get(said) === "typed" || records.replyTexts.has(said) ? "conversation" : origin);
+  };
   const captured: CaptureReport = {
     total: captures.total,
     matched: captures.matched,
@@ -615,9 +620,7 @@ export function buildReport(records: Records, context: Context): Built {
     unrecorded: captures.unrecorded.map((call) => {
       const texts = [
         ...call.system.map((text) => addText("record", "claude", `${call.kind}：系统提示`, call.kind, "system", text)),
-        ...call.messages.map((message) =>
-          addText("record", conversation(message) ? "conversation" : "claude", `${call.kind}：发出的消息`, call.kind, message.role, message.text),
-        ),
+        ...call.messages.map((message) => addText("record", whose(message), `${call.kind}：发出的消息`, call.kind, message.role, message.text)),
         ...(call.tools && call.tools !== "[]" ? [addText("record", "claude", `${call.kind}：工具定义`, call.kind, "tool", call.tools)] : []),
       ];
       for (const id of new Set(texts)) entries.get(id)!.times += 1;

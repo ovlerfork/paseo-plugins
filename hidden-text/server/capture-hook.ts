@@ -23,6 +23,7 @@ export function hookSource(folder: string) {
   return `const FOLDER = ${JSON.stringify(folder)};
 const PIECE = 1000000;
 const written = new Set();
+const hashes = new Map();
 let lost = 0;
 
 function hash(text) {
@@ -42,11 +43,9 @@ function slim(block) {
   return rest;
 }
 
-async function record($, body) {
+async function record($, folder, body) {
   const { system, tools, messages, metadata, ...params } = body;
-  const session = String(await $.session.id()).replace(/[^\\w-]/g, "");
-  if (!session || !Array.isArray(messages)) return;
-  const folder = FOLDER + "/" + session;
+  if (!Array.isArray(messages)) return;
   const keep = async (text) => {
     const refs = [];
     for (let from = 0; from < text.length || !refs.length; ) {
@@ -54,13 +53,16 @@ async function record($, body) {
       // Never between the two halves of one character.
       if (to < text.length && text.charCodeAt(to) >= 0xdc00 && text.charCodeAt(to) <= 0xdfff) to--;
       const piece = text.slice(from, to);
-      const name = folder + "/blob-" + hash(piece) + ".txt";
+      // Every request carries the history again, so each text is hashed the first time only.
+      let named = hashes.get(piece);
+      if (named === undefined) hashes.set(piece, (named = hash(piece)));
+      const name = folder + "/blob-" + named + ".txt";
       // Marked only once written: a failed write can leave half a file, which the next request writes over.
       if (!written.has(name)) {
         await $.fs.write(name, piece);
         written.add(name);
       }
-      refs.push(hash(piece));
+      refs.push(named);
       from = to;
     }
     return refs.join("+");
@@ -79,18 +81,31 @@ async function record($, body) {
   const at = Date.now();
   const missed = lost;
   await $.fs.write(
-    folder + "/" + at + "-" + Math.random().toString(36).slice(2, 8) + ".json",
+    folder + "/" + unique(at) + ".json",
     JSON.stringify({ v: 2, at, params, system: systemRefs, tools: tools ? await keep(JSON.stringify(tools)) : null, messages: kept, lost: missed }),
   );
   lost -= missed;
 }
+
+const unique = (at) => at + "-" + Math.random().toString(36).slice(2, 8);
 
 export const register = (on) => {
   on("http.fetch", async ($, e, next) => {
     // Recorded while the request is on its way. Whatever goes wrong here, it goes out as it was.
     const recording = (async () => {
       const body = e.init?.body;
-      if (typeof body === "string" && /\\/v1\\/messages(\\?|$)/.test(e.url)) await record($, JSON.parse(body));
+      if (typeof body !== "string" || !/\\/v1\\/messages(\\?|$)/.test(e.url)) return;
+      const session = String(await $.session.id()).replace(/[^\\w-]/g, "");
+      if (!session) return;
+      const folder = FOLDER + "/" + session;
+      try {
+        await record($, folder, JSON.parse(body));
+      } catch (error) {
+        $.ui.log("hidden-text-recorder: " + String(error));
+        // Said at once, in an empty file: that takes no room on a full disk, and no later
+        // request may come to carry the count.
+        await $.fs.write(folder + "/" + unique(Date.now()) + ".lost", "").catch(() => lost++);
+      }
     })().catch((error) => {
       lost++;
       $.ui.log("hidden-text-recorder: " + String(error));

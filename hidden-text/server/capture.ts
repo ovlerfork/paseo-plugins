@@ -1,20 +1,22 @@
 // The requests the recorder kept, and which of them the session file does not have.
 import { readdir, readFile } from "node:fs/promises";
 import { join } from "node:path";
+import type { Origin } from "../shared/rpc.ts";
+import { FRAMES, unframe, type Piece } from "./frames.ts";
 import { sha256, stable, textsOf, type Obj, type Records } from "./records.ts";
 
 const BILLING = "x-anthropic-billing-header";
 
-/** One request of a session file, by what it carried. */
+/** One request of a session file, by what it carried: parameters, tools, system prompt and messages. */
 export type Recorded = {
-  /** Its system prompt and every message. */
+  /** With every message. */
   key: string;
-  /** Its system prompt and the words after the last reply: all that the first capture format kept. */
+  /** With the words after the last reply only, which is what the first capture format kept. */
   tailKey: string;
   time: string;
 };
 
-export type CapturedMessage = { role: string; text: string; /** A reply, a tool call or its result rather than words put to the model. */ tool: boolean };
+export type CapturedMessage = { role: string; text: string; origin: Origin };
 
 export type CapturedRequest = {
   at: number;
@@ -53,7 +55,16 @@ function slim(block: Obj): Obj {
 
 const blocksOf = (content: unknown): Obj[] => (typeof content === "string" ? [{ type: "text", text: content }] : Array.isArray(content) ? content : []);
 const messageKey = (role: string, blocks: Obj[]) => sha256(stable({ role, blocks })).slice(0, 16);
-const requestKey = (system: string[], messages: string[]) => sha256(`${system.map((text) => sha256(text)).join()}|${messages.join()}`);
+const requestKey = (settings: string, system: string[], messages: string[]) =>
+  sha256(`${settings}|${system.map((text) => sha256(text)).join()}|${messages.join()}`);
+
+// The parameters a session file keeps that also travel in the body.
+const PARAMS = ["model", "max_tokens", "thinking", "context_management", "output_config"];
+const unmarked = (tool: Obj) => {
+  const { cache_control: _, ...rest } = tool;
+  return rest;
+};
+const settingsKey = (params: Obj, tools: Obj[]) => sha256(stable([PARAMS.map((name) => params[name] ?? null), tools.map(unmarked)]));
 
 /** The messages after the last reply. */
 function afterReply<M extends { role: string }>(messages: M[]) {
@@ -76,6 +87,7 @@ const continued = (thread: Obj | null | undefined) => (thread?.type === "continu
 
 export function recordedRequests(records: Records): Recorded[] {
   const keys = new Map<string, string>();
+  const settings = new Map<string, string>();
   return records.requests.flatMap((request) => {
     if (request.digest !== "ok") return [];
     const system = (records.shapes.get(request.shapeHash)?.system ?? [])
@@ -87,10 +99,13 @@ export function recordedRequests(records: Records): Recorded[] {
       if (!key) keys.set(hash, (key = messageKey(messages[index]!.role, blocksOf(messages[index]!.content).map(slim))));
       return key;
     });
-    // On the wire a continued request has neither the system prompt nor the history.
+    // On the wire a continued request has neither the system prompt, the tools nor the history.
     const previous = continued(request.thread);
     const sent = previous ? each.slice(messages.length - afterReply(messages).length) : each;
-    return [{ key: requestKey(previous ?? system, sent), tailKey: requestKey(previous ?? system, tailKeys(messages)), time: request.time }];
+    const name = `${previous ? "" : request.shapeHash}${stable(request.params)}`;
+    let how = settings.get(name);
+    if (!how) settings.set(name, (how = settingsKey(request.params, previous ? [] : (records.shapes.get(request.shapeHash)?.tools ?? []))));
+    return [{ key: requestKey(how, previous ?? system, sent), tailKey: requestKey(how, previous ?? system, tailKeys(messages)), time: request.time }];
   });
 }
 
@@ -171,9 +186,18 @@ export async function readCaptures(folder: string, recorded: Recorded[], armedAt
   };
 
   const out: Captures = { total: 0, matched: 0, billing: null, unrecorded: [], unreadable: 0, damaged: 0, lost: 0, missed: 0 };
-  const seen = new Set<string>();
-  const seenTails = new Set<string>();
+  out.lost = names.filter((entry) => entry.endsWith(".lost")).length;
+  // Captures since the recorder was attached; each accounts for one recorded request.
+  const covering = new Map<string, number>();
+  const since = armedAt ? Date.parse(armedAt) : 0;
+  const cover = (key: string, at: number) => at >= since && covering.set(key, (covering.get(key) ?? 0) + 1);
+  const take = (key: string) => {
+    const left = covering.get(key) ?? 0;
+    if (left) covering.set(key, left - 1);
+    return left > 0;
+  };
   const keys = new Map<string, string>();
+  const settings = new Map<string, string>();
   for (const name of names.filter((entry) => /^\d+-[a-z0-9]+\.json$/.test(entry)).toSorted()) {
     let row: Obj;
     const system: string[] = [];
@@ -200,6 +224,17 @@ export async function readCaptures(folder: string, recorded: Recorded[], armedAt
 
     const previous = continued(row.params?.thread);
     const identity = [...(previous ?? []), ...system];
+    const asked = `${row.tools}${stable(row.params ?? {})}`;
+    let how = settings.get(asked);
+    if (!how) {
+      let tools: Obj[] = [];
+      try {
+        if (row.tools) tools = JSON.parse(await whole(row.tools));
+      } catch {
+        // Counted with the other damaged texts.
+      }
+      settings.set(asked, (how = settingsKey(row.params ?? {}, tools)));
+    }
     let found: boolean;
     if (row.v === 2) {
       const each = messages.map((message, index) => {
@@ -208,12 +243,12 @@ export async function readCaptures(folder: string, recorded: Recorded[], armedAt
         if (!key) keys.set(at, (key = messageKey(message.role, message.blocks)));
         return key;
       });
-      const key = requestKey(identity, each);
-      seen.add(key);
+      const key = requestKey(how, identity, each);
+      cover(`full ${key}`, row.at);
       found = known.has(key);
     } else {
-      const key = requestKey(identity, tailKeys(messages.map(({ role, blocks }) => ({ role, content: blocks }))));
-      seenTails.add(key);
+      const key = requestKey(how, identity, tailKeys(messages.map(({ role, blocks }) => ({ role, content: blocks }))));
+      cover(`tail ${key}`, row.at);
       found = knownTails.has(key);
     }
     if (found) {
@@ -231,15 +266,23 @@ export async function readCaptures(folder: string, recorded: Recorded[], armedAt
       ].filter(Boolean);
       if (parts.length) omitted = `${omitted ?? ""}${parts.join("；")}。`;
     }
-    const said = messages.flatMap((message) =>
-      message.blocks
-        .filter((block) => row.v === 2 || block.type === "text")
-        .map((block) => ({ role: message.role, text: words(block), tool: message.role === "assistant" || block.type !== "text" })),
-    );
     const opening = [...system, textsOf(messages.at(-1)?.blocks).join("\n")];
+    const kind = KINDS.find(([pattern]) => opening.some((text) => pattern.test(text.slice(0, 2000))))?.[1] ?? "没认出种类的请求";
+    const said = messages.flatMap((message, index) => {
+      const blocks: Piece[] = message.blocks
+        .filter((block) => row.v === 2 || block.type === "text")
+        .map((block) => {
+          const text = words(block);
+          // An agent hook opens with your hook's prompt, after Claude Code's reminders.
+          const hook = kind === "agent 类 hook" && !previous && index === 0 && !text.startsWith("<system-reminder>");
+          const origin = message.role === "assistant" || block.type !== "text" ? "conversation" : hook ? "hook" : "claude";
+          return { text, origin };
+        });
+      return unframe(FRAMES[kind] ?? [], blocks).map((part) => ({ role: message.role, ...part }));
+    });
     out.unrecorded.push({
       at: row.at,
-      kind: KINDS.find(([pattern]) => opening.some((text) => pattern.test(text.slice(0, 2000))))?.[1] ?? "没认出种类的请求",
+      kind,
       model: String(row.params?.model ?? ""),
       params: row.params ?? {},
       system,
@@ -250,7 +293,7 @@ export async function readCaptures(folder: string, recorded: Recorded[], armedAt
   }
   out.damaged = damaged.size;
   if (armedAt) {
-    out.missed = recorded.filter((request) => request.time > armedAt && !seen.has(request.key) && !seenTails.has(request.tailKey)).length;
+    out.missed = recorded.filter((request) => request.time > armedAt && !take(`full ${request.key}`) && !take(`tail ${request.tailKey}`)).length;
   }
   return out;
 }

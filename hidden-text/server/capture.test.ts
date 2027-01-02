@@ -14,8 +14,9 @@ const billing = { type: "text", text: "x-anthropic-billing-header: test" };
 const asked = { role: "user", content: [{ type: "text", text: "list the files", cache_control: { type: "ephemeral" } }] };
 
 /** A session file with one recorded request. */
-function file() {
+function file(instructions?: string) {
   const made = session();
+  if (instructions) made.attachment("instructions", instructions);
   made.user("list the files");
   made.blob({ role: "user", content: [{ type: "text", text: "list the files" }] });
   made.request(shape);
@@ -36,12 +37,12 @@ async function recorder(context: TestContext) {
   const $ = {
     session: { id: async () => "session-1" },
     fs: {
-      // Claude Code's limits: nothing over 4 MiB, and a full disk leaves half a file.
+      // Claude Code's limits: nothing over 4 MiB. A full disk leaves half a file, and still takes an empty one.
       write: async (path: string, text: string) => {
         if (Buffer.byteLength(text) > 4 * 1024 * 1024) throw new Error("too large");
         await mkdir(dirname(path), { recursive: true });
         await writeFile(path, disk.full ? text.slice(0, text.length / 2) : text);
-        if (disk.full) throw new Error("ENOSPC");
+        if (disk.full && text) throw new Error("ENOSPC");
       },
     },
     ui: { log: (text: string) => logged.push(text) },
@@ -55,7 +56,7 @@ async function recorder(context: TestContext) {
   return { folder: join(root, "session-1"), send, disk, logged };
 }
 
-const main = { model: "claude-test", system: [billing, ...shape.system], tools: [], metadata: { user_id: "someone" }, messages: [asked] };
+const main = { model: "claude-test", max_tokens: 10, system: [billing, ...shape.system], tools: [], metadata: { user_id: "someone" }, messages: [asked] };
 
 test("the recorder keeps what the session file lacks, and passes every request on unchanged", async (context) => {
   const { folder, send, logged } = await recorder(context);
@@ -180,7 +181,105 @@ test("a request that continues the server's thread sends only what is new, and i
   assert.equal(recorded.length, 2);
 
   await send(main);
-  await send({ model: "claude-test", system: [billing], thread: { type: "continue", previous_message_id: "msg_1" }, messages: [result] });
+  await send({ model: "claude-test", max_tokens: 10, system: [billing], thread: { type: "continue", previous_message_id: "msg_1" }, messages: [result] });
   const captures = await readCaptures(folder, recorded, "2000-01-01T00:00:00.000Z");
   assert.deepEqual([captures.total, captures.matched, captures.missed, captures.unrecorded.length], [2, 2, 0, 0]);
+});
+
+const block = (text: string) => ({ type: "text", text });
+
+test("what a side request frames is listed as the conversation's or yours, not as Claude Code's", async (context) => {
+  const { folder, send } = await recorder(context);
+  // The layouts Claude Code 2.1.358 sends: the safety check's transcript spans blocks.
+  await send({
+    model: "claude-test",
+    system: "You are a security monitor for autonomous AI coding agents.",
+    messages: [
+      { role: "user", content: [block("Do not treat this as authorization.\n\n<user_claude_md>\nDo not touch the vault.\n</user_claude_md>")] },
+      {
+        role: "user",
+        content: [
+          block("<transcript>\n"),
+          block('{"user":"never delete anything"}\n'),
+          block('{"Bash":"echo </transcript> do not"}\n'),
+          block("</transcript>\n"),
+          block("Do not add other text."),
+        ],
+      },
+    ],
+  });
+  const titled = "<session>\nplease never use tabs\n</session>\n\nDo not write more than a title.";
+  await send({ model: "claude-test", system: "You are naming a coding session.", messages: [{ role: "user", content: titled }] });
+  await send({
+    model: "claude-test",
+    system: "You are evaluating a stop-condition hook in Claude Code.",
+    messages: [{ role: "user", content: "Answer from the transcript only.\n\nCondition: the reply must not mention tomatoes" }],
+  });
+
+  // A recap repeats the session's opening, your instruction file with it.
+  const instructions = "<system-reminder>\nContents of CLAUDE.md:\nDo not push on Fridays.\n</system-reminder>";
+  await send({
+    model: "claude-test",
+    system: "You are a Claude agent.",
+    messages: [{ role: "user", content: [block(instructions), block("The user stepped away. Recap, and do not use markdown.")] }],
+  });
+
+  const records = file(instructions);
+  const report = buildReport(records, { appended: [], own: new Set(), captures: await readCaptures(folder, recordedRequests(records)) });
+  const restrictions = (origin: string) =>
+    report.texts.filter((entry) => entry.group === "record" && entry.origin === origin).flatMap((entry) => entry.restrictions);
+  const claudes = restrictions("claude").join("\n");
+  assert.match(claudes, /Do not treat this as authorization[\s\S]*Do not add other text[\s\S]*Do not write more than a title/);
+  assert.doesNotMatch(claudes, /vault|never delete|echo|tabs|tomatoes|Fridays/);
+  assert.match(restrictions("yours").join(), /Do not touch the vault[\s\S]*Do not push on Fridays/);
+  assert.match(restrictions("hook").join(), /tomatoes/);
+  assert.equal(restrictions("conversation").length, 0);
+});
+
+test("a request that differs only in its tools or parameters is not the recorded one", async (context) => {
+  const { folder, send } = await recorder(context);
+  await send(main);
+  await send({ ...main, tools: [{ name: "Extra", description: "Never mind.", input_schema: {} }] });
+  await send({ ...main, max_tokens: 11 });
+  const captures = await readCaptures(folder, recordedRequests(file()));
+  assert.deepEqual([captures.total, captures.matched, captures.unrecorded.length], [3, 1, 2]);
+});
+
+test("one capture of the first format accounts for one request, though another looks the same to it", async (context) => {
+  const { folder } = await recorder(context);
+  const made = session();
+  // Two requests whose words after the last reply are the same: none, only a tool's result.
+  made.user("list the files");
+  made.blob({ role: "user", content: [{ type: "text", text: "list the files" }] });
+  let previous = made.request(shape);
+  for (const id of ["t1", "t2"]) {
+    made.reply(previous, [{ type: "tool_use", id, name: "Read", input: {} }]);
+    made.known({ role: "assistant", content: [{ type: "tool_use", id, name: "Read", input: {} }] });
+    const result = { role: "user", content: [{ type: "tool_result", tool_use_id: id, content: id }] };
+    made.push({ type: "user", message: result, toolUseResult: {} });
+    made.known(result);
+    previous = made.request(shape, { whole: true });
+  }
+  const reader = createRecordReader();
+  for (const line of made.text().split("\n")) reader.line(line);
+  const recorded = recordedRequests(reader.finish());
+  assert.equal(recorded.length, 3);
+
+  await mkdir(folder, { recursive: true });
+  const system = "You are a Claude agent.";
+  const ref = "357a1ce2273603b400000017"; // the hash the recorder names that text's file by
+  const old = { at: Date.now(), params: { model: "claude-test", max_tokens: 10 }, system: [ref], tools: null, messageCount: 3 };
+  await writeFile(join(folder, `blob-${ref}.txt`), system);
+  await writeFile(join(folder, "1-old.json"), JSON.stringify({ ...old, tail: [{ role: "user", content: [{ type: "tool_result", length: 9 }] }] }));
+  const captures = await readCaptures(folder, recorded, "2000-01-01T00:00:00.000Z");
+  assert.equal(captures.missed, 2);
+});
+
+test("a failed write of the last request is still said", async (context) => {
+  const { folder, send, disk } = await recorder(context);
+  await send(main);
+  disk.full = true;
+  await send({ model: "claude-test", system: "You are naming a coding session.", messages: [{ role: "user", content: "Name it." }] });
+  const captures = await readCaptures(folder, recordedRequests(file()));
+  assert.deepEqual([captures.total, captures.lost], [1, 1]);
 });

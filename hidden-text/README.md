@@ -14,7 +14,7 @@ Open it from the **隐藏文本** pill above the message box, or from Command Ce
 | 变化           | What differs between one request and the next, as a line diff.                                                      |
 | 没有记录的     | Requests the session file leaves out, and what is known about text the server adds.                                 |
 
-The first filter separates Claude Code's own text from yours and the project's: `CLAUDE.md`, hooks, skills, agents and MCP servers. A sub-agent picker shows each sub-agent's own requests.
+The first filter separates Claude Code's own text from yours and the project's: `CLAUDE.md`, hooks, skills, agents and MCP servers. What a side request quotes from the conversation, such as the transcript the auto mode safety check reads, is marked as conversation. A sub-agent picker shows each sub-agent's own requests.
 
 ## Where it comes from
 
@@ -30,7 +30,7 @@ Some requests never reach the session file: the session title, the auto mode saf
 - keeps each request's parameters, system prompt, tool definitions and every message, tool results included; images and documents are noted by size only;
 - passes every request on unchanged.
 
-Captures stay in `~/.paseo/plugin-data/hidden-text/captures/`, one folder per session. Each text is stored once however many requests carry it, so a session's captures hold about as much text as its conversation. Nothing deletes them. Agents that were already open, and agents you start outside Paseo, are not recorded.
+Captures stay in `~/.paseo/plugin-data/hidden-text/captures/`, one folder per session. Each text is stored once however many requests carry it. Each request also lists its messages by hash, which adds up in a long session that sends its whole history every time. Nothing deletes captures. Agents that were already open, and agents you start outside Paseo, are not recorded.
 
 The panel says when a capture is missing or only partly written, for example after the disk filled up, and counts the requests in the session file that the recorder did not get. Claude Code stops loading this kind of plugin when its server flag `tengu_plugin_hooks_modules` is off, and the panel says that too.
 

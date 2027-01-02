@@ -21,7 +21,7 @@ export function session() {
   /** A message the file only holds as conversation rows. */
   const known = (message: Message) => history.push(sha256(stable(message)));
 
-  const request = (shape: Obj, options: { params?: Obj; querySource?: string; sent?: Message[]; forget?: number } = {}) => {
+  const request = (shape: Obj, options: { params?: Obj; querySource?: string; sent?: Message[]; forget?: number; whole?: boolean } = {}) => {
     const shapeHash = sha256(stable(shape));
     if (!rows.some((row) => row.type === "api-request-shape" && row.shapeHash === shapeHash)) push({ type: "api-request-shape", shapeHash, shape });
     const id = `request-${rows.length}`;
@@ -52,7 +52,7 @@ export function session() {
       querySource: options.querySource ?? "sdk",
       shapeHash,
       params,
-      thread: previous ? { type: "continue", previous_message_id: `msg_${replies}` } : { type: "create" },
+      thread: previous && !options.whole ? { type: "continue", previous_message_id: `msg_${replies}` } : { type: "create" },
       ...(previous ? { base: previous.id } : {}),
       keep,
       tail: history.slice(keep),
