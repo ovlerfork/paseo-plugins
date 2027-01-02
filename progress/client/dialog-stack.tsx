@@ -1,7 +1,7 @@
 import type { PluginWorkspacePanelProps } from "@getpaseo/plugin/client";
 import { Icon, Modal } from "@getpaseo/plugin/client/ui";
 import React, { useEffect, useRef, useState } from "react";
-import { isPage } from "../shared/attachments";
+import { isFolder, isPage } from "../shared/attachments";
 import { type Dashboard, type Liveness, type Question, EMPTY_DASHBOARD } from "../shared/dashboard";
 import { type Attachment, attachmentIcon, isPreviewable, useAttachmentOpener } from "./attachments";
 import { NarrowProvider } from "./narrow";
@@ -14,7 +14,7 @@ import { findUnit, type LogLine, type Unit } from "../shared/units";
 import { EntryView } from "./entry";
 
 type Colors = PluginWorkspacePanelProps["theme"]["colors"];
-type AttachmentContext = { workspaceId: string; workspaceDirectory: string; navigation?: PluginWorkspacePanelProps["navigation"] };
+type AttachmentContext = { workspaceId: string; workspaceDirectory: string; navigation?: PluginWorkspacePanelProps["navigation"]; away?: boolean };
 
 // What the dialog is showing. A preview keeps the files beside it for Previous and Next,
 // and whether its image fills the window. `leftFullScreen` puts focus back on the
@@ -48,10 +48,13 @@ export function StackedDialog({
   liveness = "running",
   compact = false,
   context,
+  onLeave,
 }: {
   colors: Colors;
   root: Step | null;
   onClose(): void;
+  // A file left the dialog for a tab of its own.
+  onLeave?(): void;
   questions?: Question[];
   // Needed only when it opens on a ticket.
   dashboard?: Dashboard;
@@ -175,6 +178,15 @@ export function StackedDialog({
                   onClose();
                   void opener.openOnHost(preview.attachment);
                 }}
+                onOpenTab={
+                  opener.openTab && preview.attachment.path && !isFolder(preview.attachment)
+                    ? () => {
+                        onClose();
+                        onLeave?.();
+                        opener.openTab!(preview.attachment);
+                      }
+                    : undefined
+                }
                 onCopyPath={() => void opener.copyPath(preview.attachment)}
                 onBack={back}
                 gallery={{
@@ -269,6 +281,7 @@ export function useFileDialog({ colors, now, context, onLeave }: { colors: Color
         now={now}
         onClose={() => setPreviewing(null)}
         context={context}
+        onLeave={onLeave}
         root={previewing ? { kind: "preview", ...previewing, fullScreen: false } : null}
       />
     ),

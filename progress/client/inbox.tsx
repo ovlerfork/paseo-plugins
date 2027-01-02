@@ -200,7 +200,7 @@ function InboxAnswer({ colors, entry, now, navigation }: { colors: Colors; entry
   const { openFile, dialog } = useFileDialog({
     colors,
     now,
-    context: { workspaceId: asker?.workspaceId ?? board, workspaceDirectory: board, navigation },
+    context: { workspaceId: asker?.workspaceId ?? board, workspaceDirectory: board, navigation, away: true },
   });
   const shared = { colors, question, now, root: board, onOpenAttachment: openFile };
   return (

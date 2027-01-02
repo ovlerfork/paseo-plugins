@@ -1,4 +1,4 @@
-import { openExternalUrl, type PluginWorkspacePanelProps, useRpc } from "@getpaseo/plugin/client";
+import { openExternalUrl, type PluginWorkspaceLayout, type PluginWorkspacePanelProps, useRpc, useWorkspaceLayout } from "@getpaseo/plugin/client";
 import { copyText, Icon, Markdown, useToast } from "@getpaseo/plugin/client/ui";
 import React, { createRef, type RefObject } from "react";
 import { Platform, Text, View } from "react-native";
@@ -33,16 +33,22 @@ export function absolutePath(path: string, root: string): string {
   return path === "./" ? `${base}/` : `${base}/${path}`;
 }
 
+// Apps before 0.19 have no handle on a workspace's tabs.
+const useLayout: (workspaceId: string) => PluginWorkspaceLayout | null = useWorkspaceLayout ?? (() => null);
+
 export function useAttachmentOpener({
   workspaceId,
   workspaceDirectory,
   navigation,
   onPreview,
+  away,
 }: {
   workspaceId: string;
   workspaceDirectory: string;
   navigation?: Navigation;
   onPreview?(attachment: Attachment): void;
+  // Drawn on a screen of its own, so a tab is only seen after going to its workspace.
+  away?: boolean;
 }) {
   const { messages: m } = useProgressLanguage();
   const toast = useToast();
@@ -82,7 +88,19 @@ export function useAttachmentOpener({
     if (isHostOpenable(attachment)) await openOnHost(attachment);
     else await copyPath(attachment, `${m.openRefused}. `);
   }
-  return { open, openOnHost, copyPath };
+  const layout = useLayout(workspaceId);
+  // A file in Paseo's own tab, outside the dialog. A tab shows one file, so no folder.
+  const openTab = layout
+    ? (attachment: Attachment) => {
+        try {
+          layout.open({ panelId: "paseo/file", params: { path: absolutePath(attachment.path!, workspaceDirectory) } });
+          if (away) navigation?.openWorkspace({ workspaceId });
+        } catch (error) {
+          toast.error(errorText(error, m.openFailure));
+        }
+      }
+    : null;
+  return { open, openOnHost, copyPath, openTab };
 }
 
 export const ATTACHMENT_ROW = { gap: 2, paddingVertical: 3, lineHeight: 17 };

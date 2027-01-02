@@ -33,6 +33,8 @@ type PreviewProps = {
   workspaceId: string;
   workspaceDirectory: string;
   onOpenOnHost(): void;
+  // Left out where Paseo can't open the file in a tab.
+  onOpenTab?(): void;
   onCopyPath(): void;
   onBack?(): void;
   gallery?: Gallery;
@@ -47,6 +49,7 @@ export function PreviewContent({
   workspaceId,
   workspaceDirectory,
   onOpenOnHost,
+  onOpenTab,
   onCopyPath,
   onBack,
   gallery,
@@ -297,6 +300,15 @@ export function PreviewContent({
             onPress={() => onFullScreen(true)}
             outerStyle={quiet ? { outlineWidth: 0 } : undefined}
             onBlur={() => setQuiet(false)}
+          />
+        ) : null}
+        {onOpenTab ? (
+          <DialogButton
+            colors={colors}
+            icon="SquareArrowOutUpRight"
+            label={m.tab}
+            accessibilityLabel={m.openInTab(attachment.title)}
+            onPress={onOpenTab}
           />
         ) : null}
         {canOpen ? <DialogButton colors={colors} icon="ExternalLink" label={m.open} accessibilityLabel={m.openDefault} onPress={onOpenOnHost} /> : null}

@@ -26,6 +26,7 @@ import {
 } from "../shared/dashboard";
 import type { Levels } from "../shared/levels";
 import { unsent } from "../shared/questions";
+import { deliverableSections } from "../shared/deliverables";
 import { buildTree, findUnit, type LogLine, lineCount, type Unit } from "../shared/units";
 import { minutesSince } from "../shared/format";
 import { clientHeadline, formatClientMinutes, formatClientWorkDone } from "./i18n";
@@ -240,7 +241,7 @@ function DashboardView({
   const lines = tree.log.length + lineCount(tree.units);
   const boards = [{ root: workspaceDirectory, dashboard }, ...levels.boards];
   const answered = boards.filter((board) => board.dashboard.questions.answered.length);
-  const delivered = boards.filter((board) => board.dashboard.deliverables.length);
+  const delivered = deliverableSections(boards, levels.folded);
   const hasHistory = lines + answered.length + delivered.length > 0;
   const liveness = livenessOf(dashboard, agentRunning || tree.units.some((unit) => unit.running));
   const statusLine = statusLineState(dashboard, liveness);
@@ -467,18 +468,19 @@ function DashboardView({
                     id: "deliverables",
                     label: m.deliverables,
                     icon: "Package",
-                    count: delivered.reduce((sum, board) => sum + board.dashboard.deliverables.length, 0),
+                    // The rows at the top: what is folded under them is not counted.
+                    count: delivered.reduce((sum, section) => sum + section.nodes.length, 0),
                     empty: m.noDeliverables,
                     content: (
                       <PerBoard colors={colors} own={workspaceDirectory} boards={delivered}>
-                        {(board) => (
+                        {(section) => (
                           <DeliverablesList
                             colors={colors}
-                            deliverables={board.dashboard.deliverables}
+                            nodes={section.nodes}
                             now={now}
                             workspaceId={workspaceId}
-                            workspaceDirectory={board.root}
                             navigation={navigation}
+                            onOpenTask={(unit) => setOpenTicket(unit)}
                           />
                         )}
                       </PerBoard>
@@ -496,7 +498,7 @@ function DashboardView({
 
 // One list for each board, because files are opened and answers sent through the
 // board they are on. Those of other worktrees are headed by their task.
-function PerBoard({
+function PerBoard<Shown extends Levels["boards"][number]>({
   colors,
   own,
   boards,
@@ -504,8 +506,8 @@ function PerBoard({
 }: {
   colors: Colors;
   own: string;
-  boards: Levels["boards"];
-  children(board: Levels["boards"][number]): React.ReactNode;
+  boards: Shown[];
+  children(board: Shown): React.ReactNode;
 }) {
   return (
     <>

@@ -5,6 +5,7 @@ import type { ProgressEvent } from "./events.ts";
 
 // What Paseo says of an agent.
 export interface AgentLink {
+  title?: string | null;
   role: string | null;
   // The agent that started it. None for the user's own sessions.
   parentId: string | null;
@@ -43,6 +44,10 @@ export interface PlacedTicket {
   abandoned: boolean;
 }
 
+// Where a deliverable is folded away: under another one, by its key (see onBoard),
+// or, while there is none to put it under, in one row for the task it came out of.
+export type Fold = { under: string } | { task: string; title: string; unit?: string };
+
 // What the panel gets beside its own board.
 export interface Levels {
   // What this board's panel has at the top now. Null when nothing is known of the agents.
@@ -54,9 +59,11 @@ export interface Levels {
   // Questions, deliverables and activity recorded without a ticket: the ticket
   // their agent was on, by "question Q7@<board>".
   untagged: Record<string, string>;
+  // The deliverables that aren't listed at the top, by their key (see onBoard).
+  folded: Record<string, Fold>;
 }
 
-export const NO_LEVELS: Levels = { heading: null, boards: [], tickets: [], untagged: {} };
+export const NO_LEVELS: Levels = { heading: null, boards: [], tickets: [], untagged: {}, folded: {} };
 
 interface Holding {
   owner?: string;
@@ -209,16 +216,18 @@ export function placeTickets(root: string, workspaceId: string, boards: Board[],
       if (task && keys.has(task)) untagged[`${event.type.split(".")[0]} ${onBoard(board.root, event.id)}`] = task;
     }
   }
+  const cuts = boards.flatMap((entry) => {
+    const { root: board, dashboard } = entry;
+    if (board === root) return [];
+    const cut = cutTo({ ...dashboard, ...headingOf(entry, agents) }, (kind, id, ticketId) =>
+      ticketId ? keys.has(onBoard(board, ticketId)) : `${kind} ${onBoard(board, id)}` in untagged,
+    );
+    return cut ? [{ root: board, dashboard: cut }] : [];
+  });
   return {
     heading: own ? headingOf(own, agents) : null,
-    boards: boards.flatMap((entry) => {
-      const { root: board, dashboard } = entry;
-      if (board === root) return [];
-      const cut = cutTo({ ...dashboard, ...headingOf(entry, agents) }, (kind, id, ticketId) =>
-        ticketId ? keys.has(onBoard(board, ticketId)) : `${kind} ${onBoard(board, id)}` in untagged,
-      );
-      return cut ? [{ root: board, dashboard: cut }] : [];
-    }),
+    boards: cuts,
+    folded: foldDeliverables(own ? [own, ...cuts] : cuts, candidates, agents),
     tickets: shown.map(({ key, root: board, ticket, owner, writers }) => {
       const record = owner === undefined ? undefined : agents.get(owner);
       return {
@@ -232,6 +241,72 @@ export function placeTickets(root: string, workspaceId: string, boards: Board[],
     }),
     untagged,
   };
+}
+
+// What the user would open is what one of their sessions added, or an agent that
+// such a session started. The rest passes between agents: what those further down
+// hand to the agent above them, and what a reviewer found. A review goes under the
+// work on its ticket, anything else under what the nearest agent above handed in.
+function foldDeliverables(shown: Array<{ root: string; dashboard: Dashboard }>, tickets: Candidate[], agents: Agents): Levels["folded"] {
+  const isReviewer = (id: string) => agents.get(id)?.role === "reviewer";
+  const items = shown.flatMap(({ root, dashboard }) =>
+    dashboard.deliverables.map(({ id, title, ticketId, addedAt, by = [] }) => {
+      // Each agent that added it and those above it, the one nearest to the user first.
+      const chains = by.map((agent) => [...upFrom(agent, agents)]).sort((a, b) => a.length - b.length);
+      const chain = chains[0] ?? [];
+      return {
+        key: onBoard(root, id),
+        title,
+        ticket: ticketId ? onBoard(root, ticketId) : undefined,
+        at: Date.parse(addedAt),
+        chain,
+        review: chain.length > 0 && isReviewer(chain[0]),
+        forUser: !chain.length || chains.some((each) => each.length <= 2 && !isReviewer(each[0])),
+      };
+    }),
+  );
+  type Item = (typeof items)[number];
+  const newest = (list: Item[]) => list.toSorted((a, b) => b.at - a.at)[0] as Item | undefined;
+  const holdings = new Map(tickets.map((ticket) => [ticket.key, ticket]));
+  const folded: Levels["folded"] = {};
+  // Agents recorded above each other, or a reviewer with agents below it, would make a loop.
+  const loops = (from: string, to: string): boolean => {
+    for (let next: string | undefined = to, above: Fold | undefined; next; above = folded[next], next = above && "under" in above ? above.under : undefined)
+      if (next === from) return true;
+    return false;
+  };
+  for (const item of items) {
+    if (item.forUser) continue;
+    // The last of the chain is the user's session, which hands out many tasks.
+    const above = () => {
+      for (const id of item.chain.slice(1, -1)) {
+        const theirs = items.filter((other) => other.chain[0] === id);
+        if (theirs.length) return newest(theirs.filter((other) => item.ticket && other.ticket === item.ticket)) ?? newest(theirs);
+      }
+      return undefined;
+    };
+    // The one furthest from the user did the work itself, which is what a review looks at.
+    const onItsTicket = () => {
+      const beside = items.filter((other) => item.ticket && other.ticket === item.ticket && !other.review && (item.review || other.forUser));
+      const deepest = Math.max(...beside.map((other) => other.chain.length));
+      return newest(beside.filter((other) => other.chain.length === deepest));
+    };
+    const parent = item.review ? (onItsTicket() ?? above()) : (above() ?? onItsTicket());
+    if (parent && !loops(item.key, parent.key)) {
+      folded[item.key] = { under: parent.key };
+      continue;
+    }
+    // The task the user's session handed out, which all of it came out of.
+    const holder = item.ticket ? holdings.get(item.ticket)?.owner : undefined;
+    const held = holder ? [...upFrom(holder, agents)] : [];
+    const chain = held.length > 1 ? held : item.chain;
+    const task = chain.at(-2) ?? chain[0];
+    const ticket = tickets
+      .filter(({ owner }) => owner === task)
+      .toSorted((a, b) => Date.parse(addedAt(b.ticket)) - Date.parse(addedAt(a.ticket)))[0];
+    folded[item.key] = { task, title: ticket?.ticket.title ?? agents.get(task)?.title ?? item.title, unit: ticket?.key };
+  }
+  return folded;
 }
 
 // Which of these tickets is a part of which, and what finds an agent's ticket.

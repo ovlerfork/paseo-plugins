@@ -2689,6 +2689,8 @@ test("a deliverable recorded after its ticket finished shows until the ticket is
 
 test("a cleared ticket's deliverable stays, once, through restoring it and adding it again", async (t) => {
   const w = await sharedRun(t);
+  const [, report] = (await w.dashboard()).dashboard.deliverables;
+  assert.deepEqual([report.id, report.ticketLabel, report.by], ["D1", "Ticket 01", ["one"]], "a cleared ticket is still named");
   w.at(20);
   await w.runAs("one", "ticket", "restore", "T01");
   w.at(21);

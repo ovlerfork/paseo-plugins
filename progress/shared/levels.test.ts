@@ -2,6 +2,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { reduceProgress } from "./dashboard.ts";
+import { deliverableSections, type DeliverableNode } from "./deliverables.ts";
 import { eventSchema, type ProgressEvent } from "./events.ts";
 import { type AgentLink, type Board, headingOf, placeTickets, ticketHoldings } from "./levels.ts";
 import { buildTree, toFold, type Unit } from "./units.ts";
@@ -279,4 +280,65 @@ test("the ticker goes once its agent is closed or has nothing left to do", () =>
   assert.equal(tickerOf(AGENTS, says("two"), update("two", "T01", { status: "done" })), undefined);
   assert.equal(tickerOf(AGENTS, says("one")), "Now", "in a turn, without a ticket here");
   assert.equal(tickerOf(new Map([...AGENTS, ["two", link("coord", "worker", "two", { archived: true })]]), says("two")), undefined);
+});
+
+const report = (by: string, id: string, title: string, ticket?: string): Draft => ({
+  type: "deliverable.add",
+  by,
+  id,
+  title,
+  path: `/reports/${title}.md`,
+  ...(ticket ? { ticket } : {}),
+});
+type Rows = Array<string | [string, Rows]>;
+const rows = (nodes: DeliverableNode[]): Rows =>
+  nodes.map((node) => {
+    const name = node.kind === "file" ? node.deliverable.title : `task ${node.title}`;
+    return node.parts.length ? [name, rows(node.parts)] : name;
+  });
+function listed(list: Board[], agents = AGENTS) {
+  const levels = placeTickets("/main", "main", list, agents);
+  const own = list.find((board) => board.root === "/main")!.dashboard;
+  return deliverableSections([{ root: "/main", dashboard: own }, ...levels.boards], levels.folded).flatMap(({ nodes }) => rows(nodes));
+}
+
+test("the top holds what the user's sessions and their own agents added; the rest folds under the agent above or the work reviewed", () => {
+  const agents = new Map([...AGENTS, ["sibling-reviewer", link("coord", "reviewer", "two")], ["solo-reviewer", link("user", "reviewer", "main")]]);
+  const main = on(
+    "/main",
+    start("user", "Run"),
+    add("user", "T01", "Checkout", 60),
+    update("coord", "T01", { owner: "coord" }),
+    add("user", "T02", "Solo", 60),
+    update("solo", "T02", { owner: "solo" }),
+    report("user", "D1", "notes"),
+    report("one", "D2", "address"),
+    report("helper", "D3", "compared"),
+    report("two", "D4", "button", "T01"),
+    report("sibling-reviewer", "D5", "button-review", "T01"),
+    report("coord", "D6", "checkout", "T01"),
+    report("solo", "D7", "solo-result", "T02"),
+    report("solo-reviewer", "D8", "solo-review", "T02"),
+  );
+  assert.deepEqual(listed(boards(main), agents), [
+    ["solo-result", ["solo-review"]],
+    // A review goes under the work on its ticket, which is a result of a worker, not its coordinator's.
+    ["checkout", [["button", ["button-review"]], ["address", ["compared"]]]],
+    "notes",
+  ]);
+});
+
+test("reports that are in before their task is reported stand in one row for it", () => {
+  const main = on("/main", start("user", "Run"), add("user", "T01", "Checkout", 60), update("coord", "T01", { owner: "coord" }), report("one", "D1", "address"), report("two", "D2", "button"));
+  assert.deepEqual(listed(boards(main)), [["task Checkout", ["button", "address"]]]);
+});
+
+test("one the user's session adds again moves to the top, and one of an unknown or no agent is there", () => {
+  const main = on("/main", start("user", "Run"), report("coord", "D1", "checkout"), report("one", "D2", "address"), report("user", "D2", "address"), report("gone", "D3", "elsewhere"), {
+    type: "deliverable.add",
+    id: "D4",
+    title: "by hand",
+    path: "/by-hand.md",
+  });
+  assert.deepEqual(listed(boards(main)), ["by hand", "elsewhere", "address", "checkout"]);
 });

@@ -106,6 +106,10 @@ export interface ProgressMessages {
   fitToScreen: string;
   fileChanged: string;
   openInTab: (title: string) => string;
+  tab: string;
+  // The reports folded under a row of the Deliverables list.
+  foldedCount: (count: number) => string;
+  toggleFolded: (open: boolean, title: string) => string;
   localHistory: string;
   historyStopped: string;
   historyFailure: string;

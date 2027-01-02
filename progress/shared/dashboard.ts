@@ -53,6 +53,8 @@ export interface Deliverable {
   ticketLabel?: string;
   kind?: (typeof DELIVERABLE_KINDS)[number];
   addedAt: string;
+  // The Paseo agents that added it. Adding the same file again updates the entry.
+  by?: string[];
 }
 
 export interface Activity {
@@ -320,7 +322,8 @@ export function reduceProgress(
       case "ticket.remove":
         if (!tickets.delete(event.id)) issues.push({ line, reason: `unknown ticket ${event.id}` });
         break;
-      case "deliverable.add":
+      case "deliverable.add": {
+        const by = [...new Set([...(deliverables.get(event.id)?.by ?? []), ...(event.by ? [event.by] : [])])];
         // One added again is the newest.
         deliverables.delete(event.id);
         deliverables.set(event.id, {
@@ -331,8 +334,10 @@ export function reduceProgress(
           ticketId: event.ticket,
           kind: event.kind,
           addedAt: event.ts,
+          ...(by.length ? { by } : {}),
         });
         break;
+      }
       case "deliverable.remove":
         if (!deliverables.delete(event.id)) issues.push({ line, reason: `unknown deliverable ${event.id}` });
         break;

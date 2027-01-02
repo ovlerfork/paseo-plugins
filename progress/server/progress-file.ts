@@ -10,6 +10,7 @@ import {
   latestRun,
   parseProgress,
   reduceProgress,
+  shortTitle,
   type Cleared,
   type Dashboard,
   type NextIds,
@@ -66,10 +67,26 @@ export async function readProgress(directory: string, now = new Date()): Promise
   // A backwards clock jump must also re-evaluate stale/overdue state.
   if (!cached || now.getTime() < cached.from || now.getTime() >= cached.until) {
     const { dashboard, validUntil } = reduceProgress(parsed, now);
+    await nameClearedTickets(directory, parsed, dashboard);
     cached = { dashboard, from: now.getTime(), until: validUntil };
     dashboards.set(parsed, cached);
   }
   return { configured: true, dashboard: cached.dashboard, panelOpened };
+}
+
+// A deliverable stays when its ticket is cleared, and still goes by its name.
+async function nameClearedTickets(directory: string, parsed: ReturnType<typeof parseProgress>, { deliverables }: Dashboard): Promise<void> {
+  const unnamed = deliverables.filter((deliverable) => deliverable.ticketId && !deliverable.ticketLabel);
+  if (!unnamed.length) return;
+  const run = latestRun(parsed.events);
+  const saved = await readParsed(directory, clearedFileName(run.map(({ event }) => event)));
+  const titles = new Map<string, string>();
+  for (const { event } of [...(saved?.events ?? []), ...run])
+    if ((event.type === "ticket.add" || event.type === "ticket.update") && event.title) titles.set(event.id, event.title);
+  for (const deliverable of unnamed) {
+    const title = titles.get(deliverable.ticketId!);
+    if (title) deliverable.ticketLabel = shortTitle(title);
+  }
 }
 
 const clearedDashboards = new WeakMap<ReturnType<typeof parseProgress>, { beside: ReturnType<typeof parseProgress>; dashboard: Dashboard }>();
