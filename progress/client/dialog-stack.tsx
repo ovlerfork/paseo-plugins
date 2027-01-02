@@ -1,9 +1,10 @@
 import type { PluginWorkspacePanelProps } from "@getpaseo/plugin/client";
 import { Icon, Modal } from "@getpaseo/plugin/client/ui";
 import React, { useEffect, useRef, useState } from "react";
+import type { GestureResponderEvent } from "react-native";
 import { isFolder, isPage } from "../shared/attachments";
 import { type Dashboard, type Liveness, type Question, EMPTY_DASHBOARD } from "../shared/dashboard";
-import { type Attachment, attachmentIcon, isPreviewable, useAttachmentOpener } from "./attachments";
+import { type Attachment, attachmentIcon, isPreviewable, lineAttachment, useAttachmentOpener, useSidebarOpener } from "./attachments";
 import { NarrowProvider } from "./narrow";
 import { BackButton, galleryFiles, PreviewContent } from "./preview";
 import { previewKind } from "../shared/attachments";
@@ -87,8 +88,16 @@ export function StackedDialog({
     ...stepContext,
     onPreview: (attachment) => push({ kind: "preview", attachment, group: galleryFiles(group.current), fullScreen: false }),
   });
-  const openAttachment = (attachment: Attachment, from: Attachment[]) => {
+  // An Activity line names its own board, so it goes past the step's opener.
+  const sidebar = useSidebarOpener(context);
+  const openAttachment = (attachment: Attachment, from: Attachment[], event?: GestureResponderEvent) => {
     group.current = from;
+    if (opener.openAside(attachment, event)) {
+      // The sidebar is behind the dialog.
+      onClose();
+      onLeave?.();
+      return;
+    }
     // A link or a page opens outside the dialog; close first so it isn't left behind it.
     if (attachment.url || isPage(attachment)) onClose();
     void opener.open(attachment);
@@ -146,7 +155,15 @@ export function StackedDialog({
           ? m.activity
           : "";
   const icon = question ? "MessageCircleQuestion" : preview ? attachmentIcon(preview.attachment) : entry ? "Activity" : "ListChecks";
-  const openLine = (line: LogLine, on?: Unit) => push({ kind: "entry", line, unitKey: on?.key, board: line.board });
+  const openLine = (line: LogLine, on?: Unit, event?: GestureResponderEvent) => {
+    const file = lineAttachment(line);
+    if (file && sidebar.open(file, line.board, event)) {
+      onClose();
+      onLeave?.();
+      return;
+    }
+    push({ kind: "entry", line, unitKey: on?.key, board: line.board });
+  };
   const openUnit = (on: Unit) => push({ kind: "ticket", id: on.ticket.id, unitKey: on.key, board: on.board });
 
   return (
@@ -180,10 +197,10 @@ export function StackedDialog({
                 }}
                 onOpenTab={
                   opener.openTab && preview.attachment.path && !isFolder(preview.attachment)
-                    ? () => {
+                    ? (event) => {
                         onClose();
                         onLeave?.();
-                        opener.openTab!(preview.attachment);
+                        if (!opener.openAside(preview.attachment, event)) opener.openTab!(preview.attachment);
                       }
                     : undefined
                 }
@@ -270,8 +287,12 @@ export function useFileDialog({ colors, now, context, onLeave }: { colors: Color
   const group = useRef<Attachment[]>([]);
   const opener = useAttachmentOpener({ ...context, onPreview: (attachment) => setPreviewing({ attachment, group: galleryFiles(group.current) }) });
   return {
-    openFile(attachment: Attachment, from: Attachment[]) {
+    openFile(attachment: Attachment, from: Attachment[], event?: GestureResponderEvent) {
       group.current = from;
+      if (opener.openAside(attachment, event)) {
+        onLeave?.();
+        return;
+      }
       if (!isPreviewable(attachment)) onLeave?.();
       void opener.open(attachment);
     },

@@ -1,6 +1,6 @@
 import type { PluginWorkspacePanelProps } from "@getpaseo/plugin/client";
 import React, { useState } from "react";
-import { Pressable, type PressableProps, type ViewStyle } from "react-native";
+import { Pressable, type PressableProps, type View, type ViewStyle } from "react-native";
 
 type Colors = PluginWorkspacePanelProps["theme"]["colors"];
 
@@ -21,6 +21,8 @@ export function PressableRow({
   children,
   ...props
 }: Omit<PressableProps, "style" | "children"> & {
+  // Reaches the pressable itself.
+  ref?: React.Ref<View>;
   colors: Colors;
   onSurface1?: boolean;
   // Rows on a surface1 background rest transparent; the working ticket rests on surface1.

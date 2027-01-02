@@ -136,6 +136,7 @@ export const messages: ProgressMessages = {
   fileChanged: "the file changed while it was loading. Try again.",
   openInTab: (title: string) => `Open ${title} in a tab`,
   tab: "Open tab",
+  shiftHint: "Shift-click to open in the right sidebar",
   foldedCount: (count: number) => `${count} more below`,
   toggleFolded: (open: boolean, title: string) => `${open ? "Hide" : "Show"} what is below ${title}`,
   localHistory: "Run history stays on this computer.",

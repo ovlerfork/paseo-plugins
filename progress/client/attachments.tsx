@@ -1,9 +1,11 @@
 import { openExternalUrl, type PluginWorkspaceLayout, type PluginWorkspacePanelProps, useRpc, useWorkspaceLayout } from "@getpaseo/plugin/client";
 import { copyText, Icon, Markdown, useToast } from "@getpaseo/plugin/client/ui";
 import React, { createRef, type RefObject } from "react";
-import { Platform, Text, View } from "react-native";
+import { type GestureResponderEvent, Platform, Text, View } from "react-native";
 import { type Attachment, attachmentIcon, canPreview, isFolder, isPage, opensOnHost, shortName } from "../shared/attachments";
 import { localLinkTarget } from "../shared/markdown";
+import type { LogLine } from "../shared/units";
+import { deliverableAttachment } from "../shared/attachments";
 import { errorText } from "./errors";
 import { PressableRow } from "./row";
 import { openDeliverable } from "../shared/rpc";
@@ -35,6 +37,51 @@ export function absolutePath(path: string, root: string): string {
 
 // Apps before 0.19 have no handle on a workspace's tabs.
 const useLayout: (workspaceId: string) => PluginWorkspaceLayout | null = useWorkspaceLayout ?? (() => null);
+
+// The file an Activity line reports, when it is a deliverable.
+export function lineAttachment(line: LogLine): Attachment | null {
+  const deliverable = line.kind === "deliverable" ? line.dashboard.deliverables.find((candidate) => candidate.id === line.id) : undefined;
+  return deliverable ? deliverableAttachment(deliverable) : null;
+}
+
+export function shiftHeld(event: GestureResponderEvent | undefined): boolean {
+  return (event?.nativeEvent as { shiftKey?: boolean } | undefined)?.shiftKey === true;
+}
+
+// Says what Shift does, as the browser's tooltip. React Native has no prop for one.
+export function titleHint(text: string | undefined) {
+  return (node: unknown) => {
+    if (text) (node as { setAttribute?(name: string, value: string): void } | null)?.setAttribute?.("title", text);
+  };
+}
+
+// Shift on a press that would open a file puts it in a tab of the right sidebar,
+// where the Progress panel is, with no dialog.
+export function useSidebarOpener({ workspaceId, navigation, away }: { workspaceId: string; navigation?: Navigation; away?: boolean }) {
+  const layout = useLayout(workspaceId);
+  // A browser, which the desktop app is too: phones have no Shift. A tab shows one file, so no folder.
+  const fits = (attachment: Attachment) =>
+    Boolean(layout) && Platform.OS === "web" && Boolean(attachment.path) && !attachment.url && !isFolder(attachment);
+  // False when the press should do what it always does.
+  function open(attachment: Attachment, root: string, event: GestureResponderEvent | undefined): boolean {
+    if (!shiftHeld(event) || !fits(attachment)) return false;
+    try {
+      const target = { panelId: "paseo/file", params: { path: absolutePath(attachment.path!, root) } };
+      const { tabId } = layout!.open(target, { placement: { type: "explorer" } });
+      // Paseo leaves a tab that is already open where it is, so bring it over.
+      layout!.move(tabId, { type: "explorer" });
+      layout!.explorer.show();
+      layout!.focus(tabId);
+      if (away) navigation?.openWorkspace({ workspaceId });
+      return true;
+    } catch {
+      // Such as a question whose agent Paseo no longer has: there is no
+      // workspace to put a tab in.
+      return false;
+    }
+  }
+  return { fits, open };
+}
 
 export function useAttachmentOpener({
   workspaceId,
@@ -100,7 +147,9 @@ export function useAttachmentOpener({
         }
       }
     : null;
-  return { open, openOnHost, copyPath, openTab };
+  const sidebar = useSidebarOpener({ workspaceId, navigation, away });
+  const openAside = (attachment: Attachment, event: GestureResponderEvent | undefined) => sidebar.open(attachment, workspaceDirectory, event);
+  return { open, openOnHost, copyPath, openTab, openAside, fitsAside: sidebar.fits };
 }
 
 export const ATTACHMENT_ROW = { gap: 2, paddingVertical: 3, lineHeight: 17 };
@@ -164,7 +213,8 @@ export function AttachmentList({
   colors: Colors;
   attachments: Attachment[];
   root: string;
-  onOpen(attachment: Attachment, group: Attachment[]): void;
+  // `event` is the press, which says whether Shift was held.
+  onOpen(attachment: Attachment, group: Attachment[], event?: GestureResponderEvent): void;
   onSurface1?: boolean;
 }) {
   const { messages: m } = useProgressLanguage();
@@ -180,9 +230,11 @@ export function AttachmentList({
             onSurface1={onSurface1}
             accessibilityRole={attachment.url ? "link" : "button"}
             accessibilityLabel={m.openItem(attachment.title)}
-            onPress={() => {
-              if (link && !followPageLink(link)) return;
-              onOpen(attachment, attachments);
+            ref={titleHint(attachment.path && !isFolder(attachment) && Platform.OS === "web" ? m.shiftHint : undefined)}
+            onPress={(event) => {
+              // With Shift a page goes to the sidebar, not through its link.
+              if (!shiftHeld(event) && link && !followPageLink(link)) return;
+              onOpen(attachment, attachments, event);
             }}
             style={{
               flexDirection: "row",

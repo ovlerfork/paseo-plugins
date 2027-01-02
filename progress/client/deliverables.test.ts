@@ -99,3 +99,29 @@ test("with a handle on the tabs, every file row has a button that opens its full
     ['{"panelId":"paseo/file","params":{"path":"/repo/docs/notes.md"}}', '{"panelId":"paseo/file","params":{"path":"/tmp/out.log"}}'],
   );
 });
+
+test("with Shift a file's title and tab button put it in a tab of the right sidebar, even one already open elsewhere", () => {
+  const calls: unknown[][] = [];
+  const layout = {
+    open: (...args: unknown[]) => (calls.push(["open", ...args]), { tabId: "t1", paneId: "main" }),
+    move: (...args: unknown[]) => calls.push(["move", ...args]),
+    focus: (...args: unknown[]) => calls.push(["focus", ...args]),
+    explorer: { show: () => calls.push(["show"]) },
+  };
+  const elements = draw("web", [deliverable("D1", "docs/notes.md")], layout);
+  const press = (label: string, shiftKey: boolean) =>
+    elements.find((element) => element.props?.accessibilityLabel === label)!.props.onPress({ nativeEvent: { shiftKey } });
+  const file = { panelId: "paseo/file", params: { path: "/repo/docs/notes.md" } };
+  for (const label of ["Open D1", "Open D1 in a tab"]) {
+    calls.length = 0;
+    press(label, true);
+    assert.deepEqual(
+      JSON.parse(JSON.stringify(calls)),
+      [["open", file, { placement: { type: "explorer" } }], ["move", "t1", { type: "explorer" }], ["show"], ["focus", "t1"]],
+      label,
+    );
+  }
+  calls.length = 0;
+  press("Open D1 in a tab", false);
+  assert.deepEqual(JSON.parse(JSON.stringify(calls)), [["open", file]]);
+});

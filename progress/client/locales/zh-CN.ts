@@ -135,6 +135,7 @@ export const messages: ProgressMessages = {
   fileChanged: "文件在加载过程中发生了变化。请重试。",
   openInTab: (title: string) => `在标签页中打开 ${title}`,
   tab: "标签页打开",
+  shiftHint: "按住 Shift 点击，在右侧栏打开",
   foldedCount: (count: number) => `下级 ${count} 份`,
   toggleFolded: (open: boolean, title: string) => `${open ? "收起" : "展开"}“${title}”的下级`,
   localHistory: "运行记录保存在这台电脑上。",

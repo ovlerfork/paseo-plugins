@@ -2,7 +2,7 @@ import { type PluginWorkspacePanelProps, useRpc } from "@getpaseo/plugin/client"
 import { Icon } from "@getpaseo/plugin/client/ui";
 import { useQuery } from "@tanstack/react-query";
 import React from "react";
-import { ActivityIndicator, Text, View } from "react-native";
+import { ActivityIndicator, Text, View, type GestureResponderEvent } from "react-native";
 import type { Dashboard } from "../shared/dashboard";
 import type { EntryChange } from "../shared/entry";
 import { getEntry } from "../shared/rpc";
@@ -39,7 +39,7 @@ export function EntryView({
   now: number;
   onOpenTicket(unit: Unit): void;
   onOpenQuestion(id: string): void;
-  onOpenAttachment(attachment: Attachment, group: Attachment[]): void;
+  onOpenAttachment(attachment: Attachment, group: Attachment[], event?: GestureResponderEvent): void;
   onOpenAgent?(agentId: string): void;
 }) {
   const { messages: m, locale } = useProgressLanguage();

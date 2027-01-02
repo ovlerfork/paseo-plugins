@@ -1,7 +1,7 @@
 import { type PluginWorkspacePanelProps, useAgent, useWorkspace } from "@getpaseo/plugin/client";
 import { Icon } from "@getpaseo/plugin/client/ui";
 import React, { useRef, useState } from "react";
-import { Text, View } from "react-native";
+import { type GestureResponderEvent, Text, View } from "react-native";
 import type { Dashboard, Liveness, Ticket } from "../shared/dashboard";
 import { answerLabel } from "../shared/questions";
 import { formatClientMinutes, formatClientTimeOfDay, formatClientWorkDone, timelineLabel } from "./i18n";
@@ -87,7 +87,7 @@ export function TicketStoryView({
   onOpenLine,
   onOpenTicket,
 }: {
-  onOpenLine(line: LogLine, unit?: Unit): void;
+  onOpenLine(line: LogLine, unit?: Unit, event?: GestureResponderEvent): void;
   onOpenTicket(unit: Unit): void;
   colors: Colors;
   dashboard: Dashboard;
@@ -98,7 +98,7 @@ export function TicketStoryView({
   // Paseo's phone-sized layout.
   compact: boolean;
   context: AttachmentContext;
-  onOpenAttachment(attachment: Attachment, group: Attachment[]): void;
+  onOpenAttachment(attachment: Attachment, group: Attachment[], event?: GestureResponderEvent): void;
   onOpenQuestion(id: string): void;
   // Undefined where Paseo can't navigate to an agent.
   onOpenAgent?(agentId: string): void;

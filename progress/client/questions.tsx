@@ -1,7 +1,7 @@
 import type { PluginWorkspacePanelProps } from "@getpaseo/plugin/client";
 import { Icon, Markdown } from "@getpaseo/plugin/client/ui";
 import React, { useState } from "react";
-import { Text, View } from "react-native";
+import { Text, View, type GestureResponderEvent } from "react-native";
 import { answerLabel, type Question, unsent } from "../shared/questions";
 import { AnswerForm, AnswerStatus } from "./answer";
 import { AttachmentList, type Attachment, questionAttachments } from "./attachments";
@@ -222,7 +222,7 @@ export function QuestionView({
   // The root of the worktree it was asked in, which the attachments' paths are relative to.
   root: string;
   onAnswered?(): void;
-  onOpenAttachment(attachment: Attachment, group: Attachment[]): void;
+  onOpenAttachment(attachment: Attachment, group: Attachment[], event?: GestureResponderEvent): void;
   children?: React.ReactNode;
 }) {
   return (
@@ -289,7 +289,7 @@ function QuestionDetail({
   now: number;
   root: string;
   onAnswered?(): void;
-  onOpenAttachment(attachment: Attachment, group: Attachment[]): void;
+  onOpenAttachment(attachment: Attachment, group: Attachment[], event?: GestureResponderEvent): void;
 }) {
   const { colors, question, root } = props;
   return (
@@ -326,7 +326,7 @@ export function QuestionBackground({
   question: Question;
   now: number;
   root: string;
-  onOpenAttachment(attachment: Attachment, group: Attachment[]): void;
+  onOpenAttachment(attachment: Attachment, group: Attachment[], event?: GestureResponderEvent): void;
 }) {
   const { messages: m } = useProgressLanguage();
   return (

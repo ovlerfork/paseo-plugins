@@ -1,8 +1,9 @@
 import type { PluginWorkspacePanelProps } from "@getpaseo/plugin/client";
 import { Icon } from "@getpaseo/plugin/client/ui";
 import React from "react";
-import { Text, View } from "react-native";
+import { type GestureResponderEvent, Platform, Text, View } from "react-native";
 import type { LogLine, Unit } from "../shared/units";
+import { lineAttachment, titleHint } from "./attachments";
 import { formatClientAgo, formatClientTimeOfDay, logLineText } from "./i18n";
 import { useProgressLanguage } from "./language";
 import { IconSwap } from "./motion";
@@ -20,7 +21,8 @@ interface LogProps {
   place: string;
   now: number;
   // Opens one line, listed under `unit` when it is on a ticket.
-  onOpenLine(line: LogLine, unit?: Unit): void;
+  // `event` is the press, which says whether Shift was held.
+  onOpenLine(line: LogLine, unit?: Unit, event?: GestureResponderEvent): void;
   onOpenTicket(unit: Unit): void;
 }
 
@@ -104,7 +106,8 @@ function LineRow({ colors, line, unit, now, onOpenLine }: LogProps & { line: Log
       colors={colors}
       accessibilityRole="button"
       accessibilityLabel={m.openItem(logLineText(m, line))}
-      onPress={() => onOpenLine(line, unit)}
+      ref={titleHint(lineAttachment(line)?.path && Platform.OS === "web" ? m.shiftHint : undefined)}
+      onPress={(event) => onOpenLine(line, unit, event)}
       style={{ flexDirection: "row", gap: 6, paddingHorizontal: 10, paddingVertical: 6 }}
     >
       <View style={{ width: 14, paddingTop: 3, alignItems: "center" }}>

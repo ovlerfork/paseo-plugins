@@ -35,6 +35,7 @@ import { useDashboard } from "./dashboard-query";
 import { TicketDialogs } from "./ticket-dialog";
 import { StackedDialog } from "./dialog-stack";
 import { LogList } from "./log";
+import { lineAttachment, useSidebarOpener } from "./attachments";
 import { TabStrip } from "./tabs";
 import { Fold, UnitList, unitLiveness } from "./units";
 import { notePanelOpened } from "./panel-opened";
@@ -248,6 +249,7 @@ function DashboardView({
   // Two columns when opened as a wide tab; one in the narrow Explorer pane.
   const [wide, setWide] = useState(false);
   const attachmentContext = { workspaceId, workspaceDirectory, navigation };
+  const sidebar = useSidebarOpener(attachmentContext);
   const [openTicket, setOpenTicket] = useState<string | null>(null);
   const openUnit = openTicket ? findUnit(tree.units, openTicket) : undefined;
   // The Activity line that is open.
@@ -440,7 +442,10 @@ function DashboardView({
                         lines={tree.log}
                         units={tree.units}
                         now={now}
-                        onOpenLine={(line, unit) => setOpenLine({ line, unitKey: unit?.key })}
+                        onOpenLine={(line, unit, event) => {
+                          const file = lineAttachment(line);
+                          if (!file || !sidebar.open(file, line.board, event)) setOpenLine({ line, unitKey: unit?.key });
+                        }}
                         onOpenTicket={(unit) => setOpenTicket(unit.key)}
                       />
                     ),

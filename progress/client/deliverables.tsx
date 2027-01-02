@@ -1,7 +1,7 @@
 import type { PluginWorkspacePanelProps } from "@getpaseo/plugin/client";
 import { Icon, Markdown } from "@getpaseo/plugin/client/ui";
 import React, { useState } from "react";
-import { Platform, Text, View } from "react-native";
+import { type GestureResponderEvent, Platform, Text, View } from "react-native";
 import { isFolder, isPage, opensInTab } from "../shared/attachments";
 import { filesIn, type DeliverableNode } from "../shared/deliverables";
 import { localLinkTarget } from "../shared/markdown";
@@ -14,6 +14,7 @@ import {
   PageLink,
   pageLinkRef,
   shortName,
+  titleHint,
   useAttachmentOpener,
 } from "./attachments";
 import { formatClientAgo } from "./i18n";
@@ -130,9 +131,9 @@ function Chevron({ colors, open, title, onPress }: { colors: Colors; open: boole
   );
 }
 
-function Lines({ colors, title, meta }: { colors: Colors; title: string; meta: Array<string | undefined> }) {
+function Lines({ colors, title, meta, hint }: { colors: Colors; title: string; meta: Array<string | undefined>; hint?: string }) {
   return (
-    <View style={{ flex: 1, minWidth: 0, gap: 1 }}>
+    <View ref={titleHint(hint)} style={{ flex: 1, minWidth: 0, gap: 1 }}>
       {/* What the agent found is the headline; the row itself is what opens. */}
       <Text numberOfLines={3} style={{ color: colors.foreground, fontSize: 13, lineHeight: 18 }}>
         {title}
@@ -177,7 +178,7 @@ function FileRow({
 }: Shared & { node: FileNode; open: boolean; onToggle(): void }) {
   const { messages: m, locale } = useProgressLanguage();
   const { deliverable, board, parts } = node;
-  const { open, copyPath, openTab } = useAttachmentOpener({
+  const { open, copyPath, openTab, openAside, fitsAside } = useAttachmentOpener({
     workspaceId,
     workspaceDirectory: board,
     navigation,
@@ -197,7 +198,8 @@ function FileRow({
         colors={colors}
         accessibilityRole={deliverable.url ? "link" : "button"}
         accessibilityLabel={m.openItem(deliverable.title)}
-        onPress={() => {
+        onPress={(event) => {
+          if (openAside(attachment, event)) return;
           if (link && !followPageLink(link)) return;
           void open(attachment);
         }}
@@ -213,6 +215,7 @@ function FileRow({
         <Lines
           colors={colors}
           title={deliverable.title}
+          hint={fitsAside(attachment) ? m.shiftHint : undefined}
           // The count first: a narrow row cuts the line off at its end.
           meta={[
             parts.length ? m.foldedCount(parts.length) : undefined,
@@ -225,7 +228,16 @@ function FileRow({
         {link ? <PageLink link={link} path={absolutePath(deliverable.path!, board)} /> : null}
         {linked ? <TabLink colors={colors} label={m.openInTab(deliverable.title)} target={localLinkTarget(absolutePath(deliverable.path!, board))} /> : null}
         {tabbed ? (
-          <RowButton colors={colors} icon="SquareArrowOutUpRight" label={m.openInTab(deliverable.title)} paired onPress={() => tabbed(attachment)} />
+          <RowButton
+            colors={colors}
+            icon="SquareArrowOutUpRight"
+            label={m.openInTab(deliverable.title)}
+            hint={fitsAside(attachment) ? m.shiftHint : undefined}
+            paired
+            onPress={(event) => {
+              if (!openAside(attachment, event)) tabbed(attachment);
+            }}
+          />
         ) : null}
         {deliverable.path ? (
           <RowButton
@@ -251,6 +263,7 @@ function RowButton({
   icon,
   label,
   hitSlop,
+  hint,
   paired,
   onPress,
 }: {
@@ -258,12 +271,14 @@ function RowButton({
   icon: string;
   label: string;
   hitSlop?: number | { top: number; bottom: number; left: number; right: number };
+  hint?: string;
   // The first of two, which stand closer than the row's other parts.
   paired?: boolean;
-  onPress(): void;
+  onPress(event: GestureResponderEvent): void;
 }) {
   return (
     <PressScale
+      ref={titleHint(hint)}
       accessibilityRole="button"
       accessibilityLabel={label}
       hitSlop={hitSlop ?? { top: 6, bottom: 6, left: 6, right: BUTTON_PAIR_GAP / 2 }}

@@ -107,6 +107,8 @@ export interface ProgressMessages {
   fileChanged: string;
   openInTab: (title: string) => string;
   tab: string;
+  // The tooltip of what opens a file.
+  shiftHint: string;
   // The reports folded under a row of the Deliverables list.
   foldedCount: (count: number) => string;
   toggleFolded: (open: boolean, title: string) => string;

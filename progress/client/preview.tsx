@@ -2,8 +2,8 @@ import { type PluginWorkspacePanelProps, useRpc } from "@getpaseo/plugin/client"
 import { Icon, Markdown, ScrollView } from "@getpaseo/plugin/client/ui";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import React, { useEffect, useMemo, useRef, useState } from "react";
-import { ActivityIndicator, Image, type LayoutChangeEvent, Platform, Pressable, Text, useWindowDimensions, View, type ViewStyle } from "react-native";
-import { ATTACHMENT_ROW, type Attachment, AttachmentList, isHostOpenable, isPreviewable } from "./attachments";
+import { ActivityIndicator, Image, type GestureResponderEvent, type LayoutChangeEvent, Platform, Pressable, Text, useWindowDimensions, View, type ViewStyle } from "react-native";
+import { ATTACHMENT_ROW, type Attachment, AttachmentList, isHostOpenable, isPreviewable, titleHint } from "./attachments";
 import { errorText } from "./errors";
 import { folderAttachments, isFolder, isPieced, PDF_MIME_TYPE, previewKind } from "../shared/attachments";
 import { canOpenOnHost, previewDeliverable, readDeliverablePiece } from "../shared/rpc";
@@ -34,11 +34,11 @@ type PreviewProps = {
   workspaceDirectory: string;
   onOpenOnHost(): void;
   // Left out where Paseo can't open the file in a tab.
-  onOpenTab?(): void;
+  onOpenTab?(event: GestureResponderEvent): void;
   onCopyPath(): void;
   onBack?(): void;
   gallery?: Gallery;
-  onOpenEntry(attachment: Attachment, group: Attachment[]): void;
+  onOpenEntry(attachment: Attachment, group: Attachment[], event?: GestureResponderEvent): void;
 };
 
 // `onLong` says when the file is too tall for the dialog, so the host turns off
@@ -304,6 +304,7 @@ export function PreviewContent({
         ) : null}
         {onOpenTab ? (
           <DialogButton
+            ref={titleHint(m.shiftHint)}
             colors={colors}
             icon="SquareArrowOutUpRight"
             label={m.tab}
@@ -547,7 +548,7 @@ function FolderList({
   truncated: boolean;
   dimmed: boolean;
   root: string;
-  onOpen(attachment: Attachment, group: Attachment[]): void;
+  onOpen(attachment: Attachment, group: Attachment[], event?: GestureResponderEvent): void;
 }) {
   const { messages: m } = useProgressLanguage();
   const caption = { color: colors.foregroundMuted, fontSize: 12, lineHeight: 17 } as const;
@@ -594,7 +595,7 @@ export function DialogButton({
   icon: string;
   label?: string;
   accessibilityLabel?: string;
-  onPress(): void;
+  onPress(event: GestureResponderEvent): void;
   onBlur?(): void;
   outerStyle?: ViewStyle;
   ref?: React.Ref<View>;
