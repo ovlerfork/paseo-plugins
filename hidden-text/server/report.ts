@@ -169,7 +169,7 @@ export function buildReport(records: Records, context: Context): Built {
   const problems: Problem[] = [];
   const unknownBlocks = new Map<string, number>();
 
-  function addText(group: Group, origin: Origin, title: string, name: string, role: string, text: string, notes: string[] = []) {
+  function addText(group: Group, origin: Origin, title: string, name: string, role: string, text: string, notes: string[] = [], limits = restrictions(text)) {
     const id = sha256(`${group}\0${name}\0${text}`).slice(0, 16);
     if (!entries.has(id)) {
       if (text.includes(WRAPPER)) notes = [...notes, "外层的 <claude-code-automatic-text> 标记是你装的插件加的"];
@@ -182,7 +182,7 @@ export function buildReport(records: Records, context: Context): Built {
         role,
         length: text.length,
         preview: short(text, 200),
-        restrictions: origin === "conversation" ? [] : restrictions(text),
+        restrictions: origin === "conversation" ? [] : limits,
         notes,
         times: 0,
       });
@@ -604,7 +604,7 @@ export function buildReport(records: Records, context: Context): Built {
 
   // --- requests only the recorder saw ---------------------------------------
 
-  const captures = context.captures ?? { total: 0, matched: 0, billing: null, unrecorded: [], unreadable: 0, damaged: 0, lost: 0, missed: 0 };
+  const captures = context.captures ?? { total: 0, matched: 0, billing: null, unrecorded: [], extras: [], unreadable: 0, damaged: 0, lost: 0, missed: 0 };
   // A side request repeats what the main ones carried, your instruction files among it.
   const listed = new Map([...entries.values()].map((entry) => [bare(full.get(entry.id)!.trim()), entry.origin]));
   /** A text repeated whole stays whose it was; words you typed or Claude replied are the conversation's. */
@@ -613,7 +613,38 @@ export function buildReport(records: Records, context: Context): Built {
     const said = text.trim();
     return listed.get(bare(said)) ?? (records.userTexts.get(said) === "typed" || records.replyTexts.has(said) ? "conversation" : origin);
   };
+  /** The safety check's settings carry your permission rules, which are listed apart from the rest. */
+  function fieldTexts(name: string, value: unknown): string[] {
+    const title = `记录里没有的请求字段（${name}）`;
+    if (name !== "safeguards" || !Array.isArray(value)) return [addText("field", "claude", title, name, "params", pretty(value))];
+    return value.flatMap((safeguard: Obj) => {
+      const { rules, auto_mode, ...about } = safeguard.classifier_context ?? {};
+      const yours = { rules, auto_mode };
+      const forbidding = [
+        ...["deny", "ask"].flatMap((kind) => (rules?.[kind] ?? []).map((rule: unknown) => `${kind} ${stable(rule)}`)),
+        ...["soft_deny", "hard_deny"].flatMap((kind) => (auto_mode?.[kind] ?? []).map(String)),
+      ];
+      return [
+        addText("field", "environment", "服务器端安全检查收到的会话信息（safeguards）", name, "params", pretty({ ...safeguard, classifier_context: about }), [
+          "服务器用它检查工具调用，可以拦下。",
+        ]),
+        ...(rules || auto_mode
+          ? [addText("field", "yours", "随安全检查发出的权限规则和自动模式规则（safeguards）", name, "params", pretty(yours), [], forbidding)]
+          : []),
+      ];
+    });
+  }
+  const fields = new Map<string, CaptureReport["fields"][number]>();
+  for (const { name, value, at, count: sent } of captures.extras) {
+    const field = fields.get(name) ?? { name, requests: 0, values: [] };
+    fields.set(name, field);
+    const texts = fieldTexts(name, value);
+    for (const id of texts) entries.get(id)!.times += sent;
+    field.requests += sent;
+    field.values.push({ time: new Date(at).toISOString(), count: sent, texts });
+  }
   const captured: CaptureReport = {
+    fields: [...fields.values()],
     total: captures.total,
     matched: captures.matched,
     billing: captures.billing,

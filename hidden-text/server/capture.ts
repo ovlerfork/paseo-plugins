@@ -30,11 +30,16 @@ export type CapturedRequest = {
   omitted: string | null;
 };
 
+/** A field of a request body that the session file has no copy of, with one of the values it was sent with. */
+export type Extra = { name: string; value: unknown; at: number; count: number };
+
 export type Captures = {
   total: number;
   matched: number;
   billing: string | null;
   unrecorded: CapturedRequest[];
+  /** Of every captured request, the recorded ones too; each distinct value once, in the order first sent. */
+  extras: Extra[];
   /** Request files that cannot be read. */
   unreadable: number;
   /** Texts that are missing or were only partly written. */
@@ -60,6 +65,7 @@ const requestKey = (settings: string, system: string[], messages: string[]) =>
 
 // The parameters a session file keeps that also travel in the body.
 const PARAMS = ["model", "max_tokens", "thinking", "context_management", "output_config"];
+const ON_FILE = new Set([...PARAMS, "thread"]);
 const unmarked = (tool: Obj) => {
   const { cache_control: _, ...rest } = tool;
   return rest;
@@ -185,7 +191,7 @@ export async function readCaptures(folder: string, recorded: Recorded[], armedAt
     }
   };
 
-  const out: Captures = { total: 0, matched: 0, billing: null, unrecorded: [], unreadable: 0, damaged: 0, lost: 0, missed: 0 };
+  const out: Captures = { total: 0, matched: 0, billing: null, unrecorded: [], extras: [], unreadable: 0, damaged: 0, lost: 0, missed: 0 };
   out.lost = names.filter((entry) => entry.endsWith(".lost")).length;
   // Captures since the recorder was attached; each accounts for one recorded request.
   const covering = new Map<string, number>();
@@ -198,6 +204,7 @@ export async function readCaptures(folder: string, recorded: Recorded[], armedAt
   };
   const keys = new Map<string, string>();
   const settings = new Map<string, string>();
+  const extras = new Map<string, Extra>();
   for (const name of names.filter((entry) => /^\d+-[a-z0-9]+\.json$/.test(entry)).toSorted()) {
     let row: Obj;
     const system: string[] = [];
@@ -221,6 +228,13 @@ export async function readCaptures(folder: string, recorded: Recorded[], armedAt
     }
     out.total++;
     out.lost += Number(row.lost) || 0;
+    for (const [field, value] of Object.entries(row.params ?? {})) {
+      if (ON_FILE.has(field)) continue;
+      const key = `${field}${stable(value)}`;
+      const seen = extras.get(key);
+      if (seen) seen.count++;
+      else extras.set(key, { name: field, value, at: row.at, count: 1 });
+    }
 
     const previous = continued(row.params?.thread);
     const identity = [...(previous ?? []), ...system];
@@ -292,6 +306,7 @@ export async function readCaptures(folder: string, recorded: Recorded[], armedAt
     });
   }
   out.damaged = damaged.size;
+  out.extras = [...extras.values()];
   if (armedAt) {
     out.missed = recorded.filter((request) => request.time > armedAt && !take(`full ${request.key}`) && !take(`tail ${request.tailKey}`)).length;
   }

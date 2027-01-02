@@ -30,7 +30,7 @@ const time = (value: string) => {
 
 type Row = { key: string; node: React.ReactNode };
 
-function rows(report: Report, tab: Tab, whose: Whose, load: Load, colors: Colors, opened: Set<number>, open: (call: number) => void): Row[] {
+function rows(report: Report, tab: Tab, whose: Whose, load: Load, colors: Colors, opened: Set<string>, open: (what: string) => void): Row[] {
   const entries = new Map(report.texts.map((entry) => [entry.id, entry]));
   const card = (id: string, key: string, extra?: { heading?: string; sentences?: readonly string[] }) => {
     const entry = entries.get(id)!;
@@ -48,6 +48,7 @@ function rows(report: Report, tab: Tab, whose: Whose, load: Load, colors: Colors
       ["injected", "插入对话里的"],
       ["tool", "工具说明里的"],
       ["record", "记录里另存的"],
+      ["field", "请求字段里、会话记录没写的"],
     ];
     const current = new Set([...report.system, ...report.tools]);
     const out: Row[] = [
@@ -119,7 +120,7 @@ function rows(report: Report, tab: Tab, whose: Whose, load: Load, colors: Colors
   }
 
   if (tab === "params") {
-    return [
+    const out: Row[] = [
       note("how", "最近一次主请求的参数。中途变过的话，看“变化”。"),
       ...report.params.map((param) => ({
         key: param.name,
@@ -131,6 +132,43 @@ function rows(report: Report, tab: Tab, whose: Whose, load: Load, colors: Colors
         ),
       })),
     ];
+    out.push(title("fields", "请求里实际带着、会话文件没有记的字段（来自记录插件）"));
+    if (!report.captured.fields.length) {
+      out.push(
+        note(
+          "fields-none",
+          report.captured.total
+            ? "抓到的请求里没有这类字段。"
+            : "这个会话没有抓到请求，看不到这类字段。已知会发的有 safeguards（auto 模式下服务器端安全检查的设置和你的权限规则）、data_flow、diagnostics。",
+        ),
+      );
+    }
+    for (const field of report.captured.fields) {
+      const expanded = opened.has(field.name);
+      out.push(title(`field-${field.name}`, field.name));
+      out.push(note(`field-${field.name}-count`, `抓到的 ${report.captured.total} 个请求里 ${field.requests} 个带了它，共 ${field.values.length} 种取值。`));
+      if (field.values.length > 1) {
+        out.push({
+          key: `field-${field.name}-open`,
+          node: (
+            <View style={{ flexDirection: "row" }}>
+              <Chip
+                label={expanded ? "只看最后一种" : `展开全部 ${field.values.length} 种`}
+                active={expanded}
+                onPress={() => open(field.name)}
+                colors={colors}
+              />
+            </View>
+          ),
+        });
+      }
+      for (const [at, value] of field.values.entries()) {
+        if (!expanded && at !== field.values.length - 1) continue;
+        out.push(note(`field-${field.name}-${at}`, `第 ${at + 1} 种 · 首次 ${time(value.time)} · ${value.count} 个请求`));
+        out.push(...value.texts.map((id, part) => card(id, `field-${field.name}-${at}-${part}`)));
+      }
+    }
+    return out;
   }
 
   if (tab === "changes") {
@@ -210,7 +248,7 @@ function rows(report: Report, tab: Tab, whose: Whose, load: Load, colors: Colors
     note(
       "captured-how",
       captured.total
-        ? `本会话抓到 ${captured.total} 个请求，其中 ${captured.matched} 个会话文件里也有。只记正文，不记请求头。`
+        ? `本会话抓到 ${captured.total} 个请求，其中 ${captured.matched} 个会话文件里也有。只记正文，不记请求头；正文里的 metadata（设备和账户的标识）也不保存。`
         : "这个会话没有抓到请求：记录插件只对装好这个面板之后由 Paseo 打开的 agent 生效，子代理的记录里也不单独列。",
     ),
   );
@@ -218,12 +256,12 @@ function rows(report: Report, tab: Tab, whose: Whose, load: Load, colors: Colors
     out.push(title(`captured-${index}`, `${call.kind} · ${time(call.time)} · ${call.model}`));
     out.push(note(`captured-${index}-params`, call.params.map((param) => `${param.name}=${param.value.slice(0, 120)}`).join("  ")));
     if (call.note) out.push(note(`captured-${index}-note`, call.note));
-    const expanded = opened.has(index);
+    const expanded = opened.has(`call-${index}`);
     out.push({
       key: `captured-${index}-open`,
       node: (
         <View style={{ flexDirection: "row" }}>
-          <Chip label={`${expanded ? "收起" : "展开"} ${call.texts.length} 段`} active={expanded} onPress={() => open(index)} colors={colors} />
+          <Chip label={`${expanded ? "收起" : "展开"} ${call.texts.length} 段`} active={expanded} onPress={() => open(`call-${index}`)} colors={colors} />
         </View>
       ),
     });
@@ -256,7 +294,7 @@ export function HiddenTextPanel({ params, theme }: PluginAgentPanelProps) {
   const [tab, setTab] = useState<Tab>("limits");
   const [whose, setWhose] = useState<Whose>("claude");
   const [busy, setBusy] = useState(false);
-  const [opened, setOpened] = useState(() => new Set<number>());
+  const [opened, setOpened] = useState(() => new Set<string>());
   const [error, setError] = useState<string | null>(null);
   const request = useRef(0);
 
@@ -285,7 +323,7 @@ export function HiddenTextPanel({ params, theme }: PluginAgentPanelProps) {
 
   const load: Load = useCallback((id, offset) => fetchText({ agentId, subagent: subagent || undefined, id, offset }), [agentId, subagent]);
   const open = useCallback(
-    (call: number) => setOpened((before) => new Set(before.has(call) ? [...before].filter((item) => item !== call) : [...before, call])),
+    (what: string) => setOpened((before) => new Set(before.has(what) ? [...before].filter((item) => item !== what) : [...before, what])),
     [],
   );
   const data = useMemo(() => (report ? rows(report, tab, whose, load, colors, opened, open) : []), [report, tab, whose, load, colors, opened, open]);

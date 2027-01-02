@@ -24,11 +24,13 @@ Checked against Claude Code 2.1.358. Section names and the conditions shown unde
 
 ## The request recorder
 
-Some requests never reach the session file: the session title, the auto mode safety check, compaction's instruction, web search, hook checks and a few more. To catch them the plugin writes a small Claude Code plugin into its data folder and adds it to `CLAUDE_CODE_PLUGIN_DIRS` for Claude agents that Paseo opens from then on. It listens to Claude Code's `http.fetch` event and:
+Some requests never reach the session file: the session title, the auto mode safety check where Claude Code runs it itself, compaction's instruction, web search, hook checks and a few more. To catch them the plugin writes a small Claude Code plugin into its data folder and adds it to `CLAUDE_CODE_PLUGIN_DIRS` for Claude agents that Paseo opens from then on. It listens to Claude Code's `http.fetch` event and:
 
 - keeps request bodies sent to `/v1/messages`, never headers, which carry your sign-in;
 - keeps each request's parameters, system prompt, tool definitions and every message, tool results included; images and documents are noted by size only;
 - passes every request on unchanged.
+
+Some fields of a request body have no copy in the session file, on requests the file does record too. In auto mode on a claude.ai sign-in, `safeguards` carries the settings of the server's safety check, your permission rules among them, and `data_flow` and `diagnostics` go with every request. The 请求参数 tab lists each distinct value of such a field, and the permission rules also appear under 限制 as yours. `metadata`, which identifies the device and account, is not kept.
 
 Captures stay in `~/.paseo/plugin-data/hidden-text/captures/`, one folder per session. Each text is stored once however many requests carry it. Each request also lists its messages by hash, which adds up in a long session that sends its whole history every time. Nothing deletes captures. Agents that were already open, and agents you start outside Paseo, are not recorded.
 

@@ -12,7 +12,7 @@ export const origin = z.enum([
 ]);
 export type Origin = z.infer<typeof origin>;
 
-export const group = z.enum(["system", "injected", "tool", "record"]);
+export const group = z.enum(["system", "injected", "tool", "record", "field"]);
 export type Group = z.infer<typeof group>;
 
 /** One distinct text. Its full words are read with `readText`. */
@@ -75,6 +75,16 @@ export const captures = z.object({
   matched: z.number(),
   /** The first system block of every request, which the session file never holds. */
   billing: z.string().nullable(),
+  /** Fields the captured requests carried that the session file has no copy of. */
+  fields: z.array(
+    z.object({
+      name: z.string(),
+      /** How many captured requests carried it. */
+      requests: z.number(),
+      /** Each distinct value, in the order first sent; one value may be shown as several texts. */
+      values: z.array(z.object({ time: z.string(), count: z.number(), texts: z.array(z.string()) })),
+    }),
+  ),
   /** The others, with their texts. */
   unrecorded: z.array(
     z.object({

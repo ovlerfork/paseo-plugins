@@ -283,3 +283,24 @@ test("a failed write of the last request is still said", async (context) => {
   const captures = await readCaptures(folder, recordedRequests(file()));
   assert.deepEqual([captures.total, captures.lost], [1, 1]);
 });
+
+test("a field the session file has no copy of is shown, also on a request it does record", async (context) => {
+  const { folder, send } = await recorder(context);
+  const safeguard = {
+    type: "dangerous_tool_use",
+    classifier_context: { permission_mode: "auto", rules: { allow: [{ source: "user", rule: "Bash(ls)" }], deny: [{ source: "user", rule: "Bash(rm *)" }] } },
+  };
+  await send({ ...main, safeguards: [safeguard] });
+  await send({ ...main, safeguards: [safeguard] });
+
+  const records = file();
+  const captures = await readCaptures(folder, recordedRequests(records));
+  assert.deepEqual([captures.total, captures.matched, captures.unrecorded.length], [2, 2, 0]);
+  const report = buildReport(records, { appended: [], own: new Set(), captures });
+  const field = report.captured.fields.find((found) => found.name === "safeguards")!;
+  assert.deepEqual([field.requests, field.values.length, field.values[0]!.count], [2, 1, 2]);
+  const [about, rules] = field.values[0]!.texts.map((id) => report.texts.find((entry) => entry.id === id)!);
+  assert.match(report.full.get(about!.id)!, /"permission_mode": "auto"/);
+  assert.doesNotMatch(report.full.get(about!.id)!, /Bash/);
+  assert.deepEqual([rules!.origin, rules!.restrictions], ["yours", ['deny {"rule":"Bash(rm *)","source":"user"}']]);
+});

@@ -3,7 +3,10 @@
 
 export const UNRECORDED_KINDS: { name: string; when: string }[] = [
   { name: "起会话标题", when: "第一条提示词之后；会话还没有标题时，之后每轮也发" },
-  { name: "自动模式的安全检查（两个阶段）", when: "auto 权限模式下，规则定不了的工具调用之前" },
+  {
+    name: "自动模式的安全检查（两个阶段）",
+    when: "auto 权限模式下由 Claude Code 自己检查时，规则定不了的工具调用之前。本机账号登录实测是服务器检查：不另发请求，设置随主请求的 safeguards 字段发出",
+  },
   { name: "压缩对话", when: "压缩时要求写摘要的那段话；记录里只有压缩后的摘要" },
   { name: "网页搜索", when: "每次调用 WebSearch" },
   { name: "prompt 类 hook 和 /goal 的检查", when: "每轮结束时" },
@@ -12,6 +15,7 @@ export const UNRECORDED_KINDS: { name: string; when: string }[] = [
   { name: "离开后的回顾", when: "/recap" },
   { name: "自动起会话名", when: "/rename 不带名字时" },
   { name: "/insights 的分析请求（8 个）", when: "/insights" },
+  { name: "请求里的 safeguards、data_flow、diagnostics 等字段", when: "随主请求发出，值见“请求参数”" },
   { name: "第一个系统块 x-anthropic-billing-header（版本号和入口）", when: "每个请求都有" },
 ];
 
