@@ -78,26 +78,28 @@ export function watchLoaded(server: PluginServerContext, options: Options) {
   type Turn = { path?: string; size: number; endedAt?: number; end(): Promise<void>; stop(): void };
   const turns = new Map<string, Turn>();
 
-  // One notification when an outage starts, not one for each of the sessions open at the time: each has its own pill.
-  let outage: { at: number; switchedOff: boolean } | null = null;
-  let toldSwitchedOff = false;
+  // What was told, per settings file, since each config folder keeps its own copy of the flag. One notification when an
+  // outage starts, not one for each of the sessions open at the time: each has its own pill.
+  const told = new Map<string, { brokenAt?: number; switchedOff: boolean }>();
   const notify = (agentId: string, title: string, body: string) =>
     void server.notifications.send({ title, body, open: { type: "agent", agentId } }).catch((error) => console.error("The notification was not sent", error));
 
-  function tell(agentId: string, found: NotLoaded, opened: number) {
+  function tell(agentId: string, found: NotLoaded, opened: number, settings: string) {
     const before = off.get(agentId);
+    const failedBefore = before?.marking || before?.recorder;
     const names = (["marking", "recorder"] as const).filter((name) => found[name]).map((name) => TEXT[name]);
-    if (!names.length) {
-      // A session from before the outage that still works does not end it. One opened since or one that failed does, and
-      // so does the flag being on again.
-      if (outage && (opened > outage.at || before?.marking || before?.recorder || (outage.switchedOff && !found.switchedOff))) outage = null;
-      if (found.switchedOff && !toldSwitchedOff) notify(agentId, "Claude Code 的服务器关掉了插件", "插件在这个对话里还有效，以后新开的对话里可能没有。");
-    } else if (!outage && !before?.marking && !before?.recorder) {
-      outage = { at: Date.now(), switchedOff: found.switchedOff };
+    let { brokenAt, switchedOff } = told.get(settings) ?? { switchedOff: false };
+    // The outage is over when the flag is on again; with the flag on all along, when a session that failed works, or one
+    // opened since. While the flag is off, sessions that work say nothing about the next older one.
+    if (!found.switchedOff && (switchedOff || (!names.length && (failedBefore || opened > (brokenAt ?? Infinity))))) brokenAt = undefined;
+    if (names.length && brokenAt === undefined && !failedBefore) {
+      brokenAt = Date.now();
       const why = found.switchedOff ? "Claude Code 的服务器把插件关了。" : "";
       notify(agentId, "Claude Code 的插件没有生效", `${names.join("、")}在这个对话里没有起作用。${why}`);
+    } else if (!names.length && found.switchedOff && !switchedOff) {
+      notify(agentId, "Claude Code 的服务器关掉了插件", "插件在这个对话里还有效，以后新开的对话里可能没有。");
     }
-    toldSwitchedOff = found.switchedOff;
+    told.set(settings, { brokenAt, switchedOff: found.switchedOff });
   }
 
   function settle(agentId: string, found: NotLoaded | null) {
@@ -145,7 +147,7 @@ export function watchLoaded(server: PluginServerContext, options: Options) {
       );
       if (!result || done) return;
       turn.stop();
-      tell(agent.id, result, armed);
+      tell(agent.id, result, armed, found.settings);
       settle(agent.id, result);
     };
     const check = (again = false) =>

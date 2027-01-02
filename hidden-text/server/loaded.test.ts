@@ -23,7 +23,7 @@ async function host(context: TestContext) {
   await mkdir(join(captures, "s1"), { recursive: true });
   await mkdir(marking);
   const path = join(root, "s1.jsonl");
-  const sessions: Record<string, { sessionId: string; path: string }> = {};
+  const sessions: Record<string, { sessionId: string; path: string; settings?: string }> = {};
   const openings: Record<string, number> = {};
   let slow = 0;
   const settings = join(root, ".claude.json");
@@ -46,7 +46,7 @@ async function host(context: TestContext) {
   const opened = Date.now() - 1000;
   const watcher = watchLoaded(server as never, {
     locate: async (id) => {
-      const found = { sessionId: "s1", path, ...sessions[id], settings };
+      const found = { sessionId: "s1", path, settings, ...sessions[id] };
       if (slow) await wait(slow);
       return found;
     },
@@ -66,9 +66,9 @@ async function host(context: TestContext) {
     writeTo: (session: string, ...rows: object[]) =>
       appendFile(join(root, `${session}.jsonl`), rows.map((row) => `${JSON.stringify({ timestamp: new Date().toISOString(), ...row })}\n`).join("")),
     /** Gives the agent a session of its own, opened now. */
-    async open(id: string, session = id) {
+    async open(id: string, session = id, own?: string) {
       await wait(5);
-      sessions[id] = { sessionId: session, path: join(root, `${session}.jsonl`) };
+      sessions[id] = { sessionId: session, path: join(root, `${session}.jsonl`), ...(own && { settings: join(root, own) }) };
       openings[id] = Date.now();
       await mkdir(join(captures, session), { recursive: true });
       await appendFile(sessions[id].path, "");
@@ -92,7 +92,8 @@ async function host(context: TestContext) {
       await hooks["agent.turn.after"]!({ agent: { id } });
       await wait(5);
     },
-    flag: (on: boolean) => writeFile(settings, JSON.stringify({ cachedGrowthBookFeatures: { tengu_plugin_hooks_modules: on } }, null, 2)),
+    flag: (on: boolean, own = ".claude.json") =>
+      writeFile(join(root, own), JSON.stringify({ cachedGrowthBookFeatures: { tengu_plugin_hooks_modules: on } }, null, 2)),
   };
   return h;
 }
@@ -263,4 +264,47 @@ test("a request captured while the end of the last turn is still being handled c
   await h.writeTo("a", request);
   await h.end("a");
   assert.deepEqual(h.off(), {});
+});
+
+test("older sessions that fail one after the other are one outage while the flag is off", async (context) => {
+  const h = await host(context);
+  for (const id of ["o1", "o2", "o3"]) await h.open(id);
+  await h.flag(false);
+  for (const id of ["o1", "o2", "o3"]) {
+    await h.turn(id, false);
+    await h.open(`after-${id}`);
+    await h.turn(`after-${id}`, true);
+  }
+  assert.equal(h.sent.filter(({ title }) => title === BROKEN).length, 1);
+  await h.flag(true);
+  await h.turn("after-o3", true);
+  await h.flag(false);
+  await h.open("later");
+  await h.turn("later", false);
+  assert.equal(h.sent.filter(({ title }) => title === BROKEN).length, 2);
+});
+
+test("agents with config folders of their own do not repeat or end each other's notices", async (context) => {
+  const h = await host(context);
+  await h.open("here");
+  await h.open("there", "there", "other.json");
+  await h.flag(false);
+  await h.flag(true, "other.json");
+  for (let round = 0; round < 4; round++) {
+    await h.turn("here", true);
+    await h.turn("there", true);
+  }
+  assert.deepEqual(
+    h.sent.map(({ title }) => title),
+    [SWITCHED_OFF],
+  );
+  for (const id of ["b1", "b2"]) {
+    await h.open(id);
+    await h.turn(id, false);
+    await h.turn("there", true);
+  }
+  assert.deepEqual(
+    h.sent.map(({ title }) => title),
+    [SWITCHED_OFF, BROKEN],
+  );
 });
