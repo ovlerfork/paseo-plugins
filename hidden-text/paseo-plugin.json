@@ -1,0 +1,6 @@
+{
+  "id": "hidden-text",
+  "requirements": {
+    "paseo": ">=0.23.0"
+  }
+}

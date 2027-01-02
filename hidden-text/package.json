@@ -1,0 +1,55 @@
+{
+  "name": "@stevecastaneda/paseo-hidden-text",
+  "version": "1.0.0",
+  "description": "Shows, word for word, what Claude Code sent the model in a session without showing it in the chat.",
+  "keywords": [
+    "claude-code",
+    "paseo",
+    "paseo-plugin",
+    "system-prompt"
+  ],
+  "homepage": "https://github.com/stevecastaneda/paseo-plugins/tree/main/hidden-text#readme",
+  "license": "MIT",
+  "author": "Steve Castaneda",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/stevecastaneda/paseo-plugins.git",
+    "directory": "hidden-text"
+  },
+  "files": [
+    "paseo-plugin.json",
+    "OVERVIEW.md",
+    "index.client.tsx",
+    "index.server.ts",
+    "client/",
+    "server/",
+    "shared/",
+    "tsconfig.json",
+    "!**/*.test.ts",
+    "!**/*.fixture.ts"
+  ],
+  "type": "module",
+  "publishConfig": {
+    "access": "public"
+  },
+  "scripts": {
+    "typecheck": "tsc --noEmit",
+    "test": "node --test \"*/*.test.ts\"",
+    "dev": "node ../scripts/dev.mjs",
+    "check:install": "node ../scripts/check-install.mjs",
+    "security-review": "node ../scripts/security-review.mjs"
+  },
+  "devDependencies": {
+    "@getpaseo/client": "0.23.0",
+    "@getpaseo/plugin": "0.23.0",
+    "@types/node": "^22.0.0",
+    "@types/react": "~19.2.0",
+    "react": "19.1.0",
+    "react-native": "0.81.5",
+    "typescript": "^5.9.3",
+    "zod": "^4.6.7"
+  },
+  "engines": {
+    "node": "^22.18.0 || >=23.6.0"
+  }
+}
