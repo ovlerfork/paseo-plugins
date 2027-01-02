@@ -99,8 +99,8 @@ test("every line the feed lists opens to what the command wrote", async (t) => {
   const tree = buildTree(shop, dashboard, NO_LEVELS);
   const lines = [...tree.log, ...tree.units.flatMap((unit) => unit.log)];
   assert.equal(lines.length, 7);
-  for (const { board, kind, id, at } of lines) {
-    const detail = await handleGetEntry({ board, kind, id, at }, undefined as never);
+  for (const { board, kind, id, at: ts } of lines) {
+    const detail = await handleGetEntry({ board, kind, id, at: ts }, undefined as never);
     assert.deepEqual(detail.agent, { id: "one", title: "Export worker" }, `${kind} ${id}`);
     if (kind === "change") assert.ok(detail.changes.length, `${kind} ${id}`);
   }
