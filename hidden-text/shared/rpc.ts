@@ -8,6 +8,7 @@ export const origin = z.enum([
   "hook", // text a hook of yours added
   "extension", // from a skill, agent, MCP server or plugin you installed
   "environment", // Claude Code's sentence around facts about your machine
+  "conversation", // a reply, a tool result or your own words, as a recorded side request repeated them
 ]);
 export type Origin = z.infer<typeof origin>;
 
@@ -82,6 +83,8 @@ export const captures = z.object({
       model: z.string(),
       params: z.array(z.object({ name: z.string(), value: z.string() })),
       texts: z.array(z.string()),
+      /** What of the request was not kept, in Chinese. */
+      note: z.string().nullable(),
     }),
   ),
 });
@@ -108,6 +111,8 @@ export const report = z.object({
   changes: z.array(change),
   signs: z.array(sign),
   captured: captures,
+  /** Texts the file keeps that no main request carried. */
+  extra: z.array(z.string()),
   sideCalls: z.array(z.object({ source: z.string(), model: z.string(), count: z.number(), last: z.string() })),
   subagents: z.array(z.object({ id: z.string(), label: z.string() })),
 });

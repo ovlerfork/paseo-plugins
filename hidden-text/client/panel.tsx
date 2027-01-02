@@ -3,13 +3,13 @@ import { ActivityIndicator, Text, View } from "react-native";
 import type { RpcOutput } from "@getpaseo/plugin";
 import { useRpc, type PluginAgentPanelProps } from "@getpaseo/plugin/client";
 import { FlatList, Icon } from "@getpaseo/plugin/client/ui";
-import { readReport, readText, type Occurrence, type TextEntry } from "../shared/rpc";
+import { readReport, readText, type Occurrence } from "../shared/rpc";
 import { Badge, Body, Chip, Muted, TextCard, mono, type Colors, type Load } from "./parts";
+import { filterNote, kept, type Whose } from "./filter";
 import { IP_REMINDER, SERVER_NOTES, UNMEASURED_KINDS, UNRECORDED_KINDS } from "./unrecorded";
 
 type Report = RpcOutput<typeof readReport>;
 type Tab = "limits" | "system" | "injected" | "tools" | "params" | "changes" | "missing";
-type Whose = "all" | "claude" | "yours";
 
 const TABS: [Tab, string][] = [
   ["limits", "限制"],
@@ -21,9 +21,6 @@ const TABS: [Tab, string][] = [
   ["missing", "没有记录的"],
 ];
 
-const mine = (entry: TextEntry) => entry.origin === "yours" || entry.origin === "hook" || entry.origin === "extension";
-const kept = (entry: TextEntry, whose: Whose) => whose === "all" || (whose === "yours") === mine(entry);
-
 const time = (value: string) => {
   const date = new Date(value);
   return value && !Number.isNaN(date.getTime())
@@ -33,7 +30,7 @@ const time = (value: string) => {
 
 type Row = { key: string; node: React.ReactNode };
 
-function rows(report: Report, tab: Tab, whose: Whose, load: Load, colors: Colors): Row[] {
+function rows(report: Report, tab: Tab, whose: Whose, load: Load, colors: Colors, opened: Set<number>, open: (call: number) => void): Row[] {
   const entries = new Map(report.texts.map((entry) => [entry.id, entry]));
   const card = (id: string, key: string, extra?: { heading?: string; sentences?: readonly string[] }) => {
     const entry = entries.get(id)!;
@@ -60,14 +57,17 @@ function rows(report: Report, tab: Tab, whose: Whose, load: Load, colors: Colors
       ),
     ];
     for (const [group, label] of groups) {
-      const found = report.texts.filter((entry) => entry.group === group && entry.restrictions.length && kept(entry, whose));
+      const found = report.texts.filter((entry) => entry.group === group && entry.restrictions.length && kept(entry.origin, whose));
       if (!found.length) continue;
       out.push(title(`h-${group}`, `${label}（${found.length} 段）`));
       // What is in force now comes first.
       found.sort((a, b) => Number(current.has(b.id)) - Number(current.has(a.id)));
       out.push(...found.map((entry) => card(entry.id, `${group}-${entry.id}`, { sentences: entry.restrictions })));
     }
-    if (out.length === 1) out.push(note("none", "这里没有找到带这些词的句子。"));
+    const restricted = report.texts.filter((entry) => entry.restrictions.length);
+    const hidden = filterNote(restricted.length, restricted.filter((entry) => kept(entry.origin, whose)).length, whose);
+    if (hidden) out.splice(1, 0, note("hidden", hidden));
+    else if (out.length === 1) out.push(note("none", "这里没有找到带这些词的句子。"));
     return out;
   }
 
@@ -80,27 +80,42 @@ function rows(report: Report, tab: Tab, whose: Whose, load: Load, colors: Colors
   }
 
   if (tab === "injected") {
-    const shown = report.injected.filter((item) => kept(entries.get(item.textId)!, whose));
-    if (!shown.length) return [note("none", "没有插入的内容。见上面的提示。")];
-    return shown.map((item: Occurrence, index) => {
-      const entry = entries.get(item.textId)!;
-      return {
-        key: `i-${index}`,
-        node: (
-          <View style={{ gap: 4 }}>
-            <Muted colors={colors}>
-              {item.request ? `第 ${item.request} 个请求` : "未见于任何请求"} · {time(item.time)} · {item.where}
-            </Muted>
-            <TextCard entry={entry} load={load} colors={colors} heading={entry.group === "tool" ? `中途加入工具 ${entry.title}` : entry.title} />
-          </View>
-        ),
-      };
-    });
+    const shown = report.injected.filter((item) => kept(entries.get(item.textId)!.origin, whose));
+    const hidden = filterNote(report.injected.length, shown.length, whose);
+    const out: Row[] = [];
+    if (hidden) out.push(note("hidden", hidden));
+    else if (!report.injected.length) out.push(note("none", "没有插入的内容。见上面的提示。"));
+    out.push(
+      ...shown.map((item: Occurrence, index) => {
+        const entry = entries.get(item.textId)!;
+        return {
+          key: `i-${index}`,
+          node: (
+            <View style={{ gap: 4 }}>
+              <Muted colors={colors}>
+                {item.request ? `第 ${item.request} 个请求` : "未见于任何请求"} · {time(item.time)} · {item.where}
+              </Muted>
+              <TextCard entry={entry} load={load} colors={colors} heading={entry.group === "tool" ? `中途加入工具 ${entry.title}` : entry.title} />
+            </View>
+          ),
+        };
+      }),
+    );
+    if (report.extra.length) {
+      out.push(title("extra", `记录里另存、主请求里没见到的文字（${report.extra.length}）`));
+      out.push(...report.extra.map((id, index) => card(id, `x-${index}`)));
+    }
+    return out;
   }
 
   if (tab === "tools") {
-    const shown = report.tools.filter((id) => kept(entries.get(id)!, whose));
-    return [note("how", `最近一次主请求带着的 ${report.tools.length} 个工具的说明和参数定义。`), ...shown.map((id, index) => card(id, `t-${index}`))];
+    const shown = report.tools.filter((id) => kept(entries.get(id)!.origin, whose));
+    const hidden = filterNote(report.tools.length, shown.length, whose);
+    return [
+      note("how", `最近一次主请求带着的 ${report.tools.length} 个工具的说明和参数定义。`),
+      ...(hidden ? [note("hidden", hidden)] : []),
+      ...shown.map((id, index) => card(id, `t-${index}`)),
+    ];
   }
 
   if (tab === "params") {
@@ -202,7 +217,17 @@ function rows(report: Report, tab: Tab, whose: Whose, load: Load, colors: Colors
   for (const [index, call] of captured.unrecorded.entries()) {
     out.push(title(`captured-${index}`, `${call.kind} · ${time(call.time)} · ${call.model}`));
     out.push(note(`captured-${index}-params`, call.params.map((param) => `${param.name}=${param.value.slice(0, 120)}`).join("  ")));
-    out.push(...call.texts.map((id, at) => card(id, `captured-${index}-${at}`)));
+    if (call.note) out.push(note(`captured-${index}-note`, call.note));
+    const expanded = opened.has(index);
+    out.push({
+      key: `captured-${index}-open`,
+      node: (
+        <View style={{ flexDirection: "row" }}>
+          <Chip label={`${expanded ? "收起" : "展开"} ${call.texts.length} 段`} active={expanded} onPress={() => open(index)} colors={colors} />
+        </View>
+      ),
+    });
+    if (expanded) out.push(...call.texts.map((id, at) => card(id, `captured-${index}-${at}`)));
   }
   if (captured.billing)
     out.push(title("billing", "每个请求开头的计费头（会话文件里没有。版本号后几位每个请求不同，这里是最后抓到的一个）"), {
@@ -231,6 +256,7 @@ export function HiddenTextPanel({ params, theme }: PluginAgentPanelProps) {
   const [tab, setTab] = useState<Tab>("limits");
   const [whose, setWhose] = useState<Whose>("claude");
   const [busy, setBusy] = useState(false);
+  const [opened, setOpened] = useState(() => new Set<number>());
   const [error, setError] = useState<string | null>(null);
   const request = useRef(0);
 
@@ -258,7 +284,11 @@ export function HiddenTextPanel({ params, theme }: PluginAgentPanelProps) {
   }, [refresh]);
 
   const load: Load = useCallback((id, offset) => fetchText({ agentId, subagent: subagent || undefined, id, offset }), [agentId, subagent]);
-  const data = useMemo(() => (report ? rows(report, tab, whose, load, colors) : []), [report, tab, whose, load, colors]);
+  const open = useCallback(
+    (call: number) => setOpened((before) => new Set(before.has(call) ? [...before].filter((item) => item !== call) : [...before, call])),
+    [],
+  );
+  const data = useMemo(() => (report ? rows(report, tab, whose, load, colors, opened, open) : []), [report, tab, whose, load, colors, opened, open]);
   const chosen = report?.subagents.find((item) => item.id === subagent);
   const filtered = tab === "limits" || tab === "injected" || tab === "tools";
 

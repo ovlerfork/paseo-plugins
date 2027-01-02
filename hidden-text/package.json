@@ -1,6 +1,6 @@
 {
   "name": "paseo-hidden-text",
-  "version": "1.0.0",
+  "version": "1.0.1",
   "description": "Shows, word for word, what Claude Code sent the model in a session without showing it in the chat.",
   "keywords": [
     "claude-code",

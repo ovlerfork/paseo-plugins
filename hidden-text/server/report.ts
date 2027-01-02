@@ -2,7 +2,7 @@
 // recorded request ends up in one of the lists, unless it is your typed text, Claude's
 // reply or a tool result, which the conversation shows.
 import type { CaptureReport, Change, DiffLine, Group, Occurrence, Origin, Problem, Report, Sign, TextEntry } from "../shared/rpc.ts";
-import type { Captures } from "./capture.ts";
+import type { CapturedMessage, Captures } from "./capture.ts";
 import { diffLines } from "./diff.ts";
 import { sha256, stable, textsOf, type Attachment, type Message, type Obj, type Records, type Request, type Writer } from "./records.ts";
 import { restrictions } from "./restrictions.ts";
@@ -14,8 +14,6 @@ export type Context = {
   own: Set<string>;
   /** What the recorder kept of this session. */
   captures?: Captures;
-  /** When an agent was opened with the recorder, if it was. */
-  armedAt?: string;
   /** The server has switched off the kind of Claude Code plugin the recorder is. */
   recorderOff?: boolean;
 };
@@ -37,6 +35,7 @@ export type Built = Pick<
   | "signs"
   | "sideCalls"
   | "captured"
+  | "extra"
 > & { full: Map<string, string> };
 
 const MEASURED_VERSION = "2.1.358";
@@ -183,7 +182,7 @@ export function buildReport(records: Records, context: Context): Built {
         role,
         length: text.length,
         preview: short(text, 200),
-        restrictions: restrictions(text),
+        restrictions: origin === "conversation" ? [] : restrictions(text),
         notes,
         times: 0,
       });
@@ -456,10 +455,12 @@ export function buildReport(records: Records, context: Context): Built {
     }
   }
 
+  // Text the file keeps in an attachment that no main request carried.
+  const extra = new Set<string>();
   for (const attachment of records.attachments) {
     const text = attachment.data.text;
     if (attachment.texts.length || typeof text !== "string" || !text.trim()) continue;
-    addText("record", "claude", `记录里另存的文字（${attachment.type}），没见于主请求`, attachment.type, "record", text);
+    extra.add(addText("record", "claude", `记录里另存的文字（${attachment.type}），没见于主请求`, attachment.type, "record", text));
   }
 
   // --- parameters and changes ---------------------------------------------
@@ -603,7 +604,10 @@ export function buildReport(records: Records, context: Context): Built {
 
   // --- requests only the recorder saw ---------------------------------------
 
-  const captures = context.captures ?? { total: 0, matched: 0, billing: null, unrecorded: [] };
+  const captures = context.captures ?? { total: 0, matched: 0, billing: null, unrecorded: [], unreadable: 0, damaged: 0, lost: 0, missed: 0 };
+  /** A reply, a tool call or its result, or words you typed: shown, but not Claude Code's text. */
+  const conversation = (message: CapturedMessage) =>
+    message.tool || records.userTexts.get(message.text.trim()) === "typed" || records.replyTexts.has(message.text.trim());
   const captured: CaptureReport = {
     total: captures.total,
     matched: captures.matched,
@@ -611,29 +615,34 @@ export function buildReport(records: Records, context: Context): Built {
     unrecorded: captures.unrecorded.map((call) => {
       const texts = [
         ...call.system.map((text) => addText("record", "claude", `${call.kind}：系统提示`, call.kind, "system", text)),
-        ...call.messages.map((message) => addText("record", "claude", `${call.kind}：发出的消息`, call.kind, message.role, message.text)),
+        ...call.messages.map((message) =>
+          addText("record", conversation(message) ? "conversation" : "claude", `${call.kind}：发出的消息`, call.kind, message.role, message.text),
+        ),
         ...(call.tools && call.tools !== "[]" ? [addText("record", "claude", `${call.kind}：工具定义`, call.kind, "tool", call.tools)] : []),
       ];
-      for (const id of texts) entries.get(id)!.times += 1;
-      return { time: new Date(call.at).toISOString(), kind: call.kind, model: call.model, params: parameters(call.params), texts };
+      for (const id of new Set(texts)) entries.get(id)!.times += 1;
+      const time = new Date(call.at).toISOString();
+      return { time, kind: call.kind, model: call.model, params: parameters(call.params), texts, note: call.omitted };
     }),
   };
-  if (context.recorderOff) {
-    problems.push({
-      level: "warning",
-      text: "本机缓存的服务器开关 tengu_plugin_hooks_modules 现在是 false，Claude Code 不加载请求记录插件，会话记录之外的请求抓不到。",
-    });
-  }
-  const armedAt = context.armedAt;
-  if (armedAt && !captures.total && records.requests.some((request) => request.time > armedAt)) {
-    problems.push({ level: "warning", text: "这个 agent 开着请求记录插件，但一个请求都没抓到。Claude Code 更新后插件可能失效了，“没有记录的”里缺这部分。" });
+  const warn = (text: string) => problems.push({ level: "warning", text });
+  if (captures.unreadable) warn(`抓取记录里有 ${captures.unreadable} 个请求文件读不出（多半没写完整），这些请求没有显示。`);
+  if (captures.damaged) warn(`有 ${captures.damaged} 段抓到的文字缺失或没写完整，在原处标了出来。`);
+  if (captures.lost) warn(`请求记录插件有 ${captures.lost} 次没写成功（例如磁盘满了），这些请求没有显示。`);
+  if (captures.missed) {
+    warn(
+      captures.total
+        ? `开着请求记录插件以后，有 ${captures.missed} 个会话文件里的请求没有抓到。旁路请求也可能漏了，“没有记录的”里不一定全。`
+        : "这个 agent 开着请求记录插件，但一个请求都没抓到。Claude Code 更新后插件可能失效了，“没有记录的”里缺这部分。",
+    );
   }
   if (captures.total && !captures.matched && records.requests.length) {
-    problems.push({ level: "warning", text: "抓到的请求和会话记录一个都对不上，记录格式可能变了，“抓到的请求”里会混进本来有记录的。" });
+    warn("抓到的请求和会话记录一个都对不上，记录格式可能变了，“抓到的请求”里会混进本来有记录的。");
   }
 
   return {
     captured,
+    extra: [...extra],
     versions: records.versions,
     requestCount: records.requests.length,
     verified: count("ok"),

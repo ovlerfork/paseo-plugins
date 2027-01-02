@@ -3,18 +3,21 @@ import { readdir, readFile, stat } from "node:fs/promises";
 import { homedir } from "node:os";
 import { join } from "node:path";
 import type { Report } from "../shared/rpc.ts";
-import { readCaptures, wordsOf, type Words } from "./capture.ts";
+import { readCaptures, recordedRequests, type Recorded } from "./capture.ts";
 import { findSession, findSubagents, readNew, type Open } from "./files.ts";
 import { armedFile, capturesFolder } from "./recorder.ts";
 import { buildReport, type Built } from "./report.ts";
 
 type ProviderEntry = { extends?: string; env?: Record<string, string> };
-type Loaded = { open: Open | null; built: (Built & { bytes: number; modifiedAt: string }) | null; captured: number; running: Promise<unknown> };
+type Loaded = { built: Built & { bytes: number; modifiedAt: string }; captured: number };
 
-// A large session takes seconds to read and about five times its size in memory,
-// so only the few last looked at are kept.
+// A large session takes seconds to read. Its reader holds several times what its report
+// does, so the reports of the last few are kept and the reader of the last one only.
 const KEPT = 3;
 const loaded = new Map<string, Loaded>();
+let last: { path: string; open: Open } | null = null;
+// One read at a time: two must not feed one reader the same lines.
+let running: Promise<unknown> = Promise.resolve();
 
 async function locate(agentId: string, { paseo }: PluginHandlerContext) {
   const handle = paseo.agents.ref(agentId);
@@ -67,22 +70,25 @@ async function recorderOff(settings: string) {
 async function agentPrompt(folders: string[], type: string) {
   if (!/^[a-zA-Z0-9_-]+$/.test(type)) return [];
   for (const folder of folders) {
-    const text = await readFile(join(folder, "agents", `${type}.md`), "utf8").catch(() => null);
+    const path = join(folder, "agents", `${type}.md`);
+    // A repository's file can link to a device or a pipe, which never finishes reading.
+    if (!(await stat(path).catch(() => null))?.isFile()) continue;
+    const text = await readFile(path, "utf8").catch(() => null);
     if (text) return [text.replace(/^---\n[\s\S]*?\n---\n/, "").trim()];
   }
   return [];
 }
 
-// What each sub-agent file holds, kept while the file does not grow.
-const words = new Map<string, { bytes: number; words: Words }>();
+// What the requests of each sub-agent file carried, kept while the file does not grow.
+const recordedBy = new Map<string, { bytes: number; requests: Recorded[] }>();
 
-async function wordsIn(path: string) {
-  const known = words.get(path);
-  if (known && known.bytes === (await stat(path)).size) return known.words;
+async function requestsIn(path: string) {
+  const known = recordedBy.get(path);
+  if (known && known.bytes === (await stat(path)).size) return known.requests;
   const read = await readNew(path, null);
-  const entry = { bytes: read.bytes, words: wordsOf(read.open.reader.finish()) };
-  words.set(path, entry);
-  return entry.words;
+  const entry = { bytes: read.bytes, requests: recordedRequests(read.open.reader.finish()) };
+  recordedBy.set(path, entry);
+  return entry.requests;
 }
 
 const PIECE = 100_000;
@@ -96,51 +102,61 @@ export function handlers(dataDir: string) {
     if (input.subagent && !chosen) throw new Error("没有找到这个子代理的记录。");
     const path = chosen?.path ?? session.path;
 
-    const entry = loaded.get(path) ?? { open: null, built: null, captured: 0, running: Promise.resolve() };
+    // The recorder's requests belong to the session as a whole, so they show with the main transcript.
+    const folder = join(capturesFolder(dataDir), session.sessionId);
+    const captured = chosen ? 0 : (await readdir(folder).catch(() => [])).length;
+    const bytes = (await stat(path)).size;
+    let entry = loaded.get(path);
+    if (!entry || entry.captured !== captured || entry.built.bytes !== bytes) {
+      const next = await readNew(path, last?.path === path ? last.open : null);
+      last = { path, open: next.open };
+      const records = next.open.reader.finish();
+      const folders = [session.claude, join(session.cwd, ".claude")];
+      const calls = chosen ? null : await readNew(modelCalls, null).catch(() => null);
+      const armed = chosen
+        ? undefined
+        : await readFile(armedFile(dataDir, input.agentId), "utf8")
+            .then((text) => String(JSON.parse(text).at))
+            .catch(() => undefined);
+      let captures;
+      if (!chosen && (captured || armed)) {
+        const recorded = recordedRequests(records);
+        // One after the other: a session can have hundreds of sub-agents.
+        for (const subagent of subagents) recorded.push(...(await requestsIn(subagent.path)));
+        captures = await readCaptures(folder, recorded, armed);
+      }
+      const built = buildReport(calls ? { ...records, sideCalls: [...records.sideCalls, ...calls.open.reader.finish().sideCalls] } : records, {
+        appended: [...session.appended, ...(chosen ? await agentPrompt(folders, chosen.type) : [])],
+        own: await ownNames(folders),
+        captures,
+        recorderOff: !chosen && (await recorderOff(session.settings)),
+      });
+      entry = { built: { ...built, bytes: next.bytes, modifiedAt: next.modifiedAt }, captured };
+    }
     loaded.delete(path);
     loaded.set(path, entry);
     for (const key of [...loaded.keys()].slice(0, -KEPT)) loaded.delete(key);
+    return { entry, path, subagents };
+  }
 
-    // One reader per file: a second call waits rather than feeding it the same lines.
-    const run = entry.running.then(async () => {
-      const next = await readNew(path, entry.open);
-      entry.open = next.open;
-      // The recorder's requests belong to the session as a whole, so they show with the main transcript.
-      const folder = join(capturesFolder(dataDir), session.sessionId);
-      const kept = chosen ? 0 : (await readdir(folder).catch(() => [])).length;
-      if (next.grew || !entry.built || kept !== entry.captured) {
-        const records = next.open.reader.finish();
-        const folders = [session.claude, join(session.cwd, ".claude")];
-        const calls = chosen ? null : await readNew(modelCalls, null).catch(() => null);
-        const recorded = kept ? [wordsOf(records), ...(await Promise.all(subagents.map((subagent) => wordsIn(subagent.path))))] : [];
-        const armed = await readFile(armedFile(dataDir, input.agentId), "utf8")
-          .then((text) => String(JSON.parse(text).at))
-          .catch(() => undefined);
-        const built = buildReport(calls ? { ...records, sideCalls: [...records.sideCalls, ...calls.open.reader.finish().sideCalls] } : records, {
-          appended: [...session.appended, ...(chosen ? await agentPrompt(folders, chosen.type) : [])],
-          own: await ownNames(folders),
-          captures: kept ? await readCaptures(folder, recorded) : undefined,
-          armedAt: chosen ? undefined : armed,
-          recorderOff: !chosen && (await recorderOff(session.settings)),
-        });
-        entry.captured = kept;
-        entry.built = { ...built, bytes: next.bytes, modifiedAt: next.modifiedAt };
-      }
-      return entry.built;
-    });
-    entry.running = run.catch(() => {});
-    return { built: await run, path, subagents };
+  function queued(input: { agentId: string; subagent?: string }, context: PluginHandlerContext) {
+    const run = running.then(() => load(input, context));
+    running = run.catch(() => {});
+    return run;
   }
 
   return {
     async report(input: { agentId: string; subagent?: string }, context: PluginHandlerContext): Promise<Report> {
-      const { built, path, subagents } = await load(input, context);
-      const { full: _, ...report } = built;
+      const { entry, path, subagents } = await queued(input, context);
+      const { full: _, ...report } = entry.built;
       return { ...report, path, subagents: subagents.map(({ id, label }) => ({ id, label })) };
     },
     async text(input: { agentId: string; subagent?: string; id: string; offset: number }, context: PluginHandlerContext) {
-      const { built } = await load(input, context);
-      const text = built.full.get(input.id);
+      // From the report on screen if it is still kept, without reading anything again.
+      const session = await locate(input.agentId, context);
+      const path = input.subagent ? (await findSubagents(session.path)).subagents.find((item) => item.id === input.subagent)?.path : session.path;
+      const entry = (path && loaded.get(path)) || (await queued(input, context)).entry;
+      const text = entry.built.full.get(input.id);
       if (text === undefined) throw new Error("这段文字已经不在记录里，请刷新。");
       const end = input.offset + PIECE;
       return { text: text.slice(input.offset, end), length: text.length, nextOffset: end < text.length ? end : null };

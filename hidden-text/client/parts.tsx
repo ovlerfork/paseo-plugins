@@ -13,6 +13,7 @@ export const ORIGINS: Record<Origin, string> = {
   hook: "你的 hook",
   extension: "你装的扩展/清单",
   environment: "环境信息",
+  conversation: "对话内容",
 };
 
 export function Badge({ text, color }: { text: string; color: string }) {
@@ -24,7 +25,7 @@ export function Badge({ text, color }: { text: string; color: string }) {
 }
 
 export function originColor(origin: Origin, colors: Colors) {
-  return origin === "claude" ? colors.statusWarning : origin === "environment" ? colors.foregroundMuted : colors.accent;
+  return origin === "claude" ? colors.statusWarning : origin === "environment" || origin === "conversation" ? colors.foregroundMuted : colors.accent;
 }
 
 export function Chip({ label, active, onPress, colors }: { label: string; active: boolean; onPress(): void; colors: Colors }) {

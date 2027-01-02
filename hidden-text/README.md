@@ -27,10 +27,12 @@ Checked against Claude Code 2.1.358. Section names and the conditions shown unde
 Some requests never reach the session file: the session title, the auto mode safety check, compaction's instruction, web search, hook checks and a few more. To catch them the plugin writes a small Claude Code plugin into its data folder and adds it to `CLAUDE_CODE_PLUGIN_DIRS` for Claude agents that Paseo opens from then on. It listens to Claude Code's `http.fetch` event and:
 
 - keeps request bodies sent to `/v1/messages`, never headers, which carry your sign-in;
-- keeps the system prompt, tool definitions, parameters and the messages after the last reply, but only the size of tool results, images and documents;
+- keeps each request's parameters, system prompt, tool definitions and every message, tool results included; images and documents are noted by size only;
 - passes every request on unchanged.
 
-Captures stay in `~/.paseo/plugin-data/hidden-text/captures/`, one folder per session. Nothing deletes them. Agents that were already open, and agents you start outside Paseo, are not recorded. Claude Code stops loading this kind of plugin when its server flag `tengu_plugin_hooks_modules` is off, and the panel says so.
+Captures stay in `~/.paseo/plugin-data/hidden-text/captures/`, one folder per session. Each text is stored once however many requests carry it, so a session's captures hold about as much text as its conversation. Nothing deletes them. Agents that were already open, and agents you start outside Paseo, are not recorded.
+
+The panel says when a capture is missing or only partly written, for example after the disk filled up, and counts the requests in the session file that the recorder did not get. Claude Code stops loading this kind of plugin when its server flag `tengu_plugin_hooks_modules` is off, and the panel says that too.
 
 ## Text the server adds
 

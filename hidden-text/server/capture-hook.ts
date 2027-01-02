@@ -4,7 +4,7 @@
 
 export const PLUGIN_MANIFEST = JSON.stringify({
   name: "hidden-text-recorder",
-  version: "1.0.0",
+  version: "1.1.0",
   description: "Keeps what Claude Code sends the model, for the Paseo hidden-text panel",
 });
 
@@ -14,13 +14,16 @@ export const HOOKS_JSON = JSON.stringify({ modules: ["./register.js"] });
  * The folder is written into the code, not read from the environment: a repository's
  * `.claude/settings.json` can set environment variables.
  *
- * One file per request: its parameters, the hashes of its system prompt and tools (each
- * kept once), and the messages after the last reply. Tool results and images are the
- * conversation's and can be large, so only their size is noted.
+ * Each system prompt block, tool list and message block is kept once, in a file named
+ * after its hash and length. Each request is one file that lists them with its parameters.
+ * A long text is cut in pieces because Claude Code refuses to write more than 4 MiB at
+ * once. Images and documents are noted by size only.
  */
 export function hookSource(folder: string) {
   return `const FOLDER = ${JSON.stringify(folder)};
+const PIECE = 1000000;
 const written = new Set();
+let lost = 0;
 
 function hash(text) {
   let a = 0x811c9dc5, b = 0x01000193;
@@ -32,12 +35,10 @@ function hash(text) {
   return [a, b, text.length].map((n) => (n >>> 0).toString(16).padStart(8, "0")).join("");
 }
 
-function shrink(block) {
-  if (block.type === "text") return { type: "text", text: block.text };
-  if (block.type === "tool_result" || block.type === "image" || block.type === "document") {
-    return { type: block.type, length: JSON.stringify(block).length };
-  }
+function slim(block) {
   const { cache_control, ...rest } = block;
+  if (rest.type === "image" || rest.type === "document") return { type: rest.type, length: JSON.stringify(rest).length };
+  if (Array.isArray(rest.content)) rest.content = rest.content.map(slim);
   return rest;
 }
 
@@ -47,40 +48,58 @@ async function record($, body) {
   if (!session || !Array.isArray(messages)) return;
   const folder = FOLDER + "/" + session;
   const keep = async (text) => {
-    const name = folder + "/blob-" + hash(text) + ".txt";
-    if (!written.has(name)) {
-      if (!(await $.fs.exists(name))) await $.fs.write(name, text);
-      written.add(name);
+    const refs = [];
+    for (let from = 0; from < text.length || !refs.length; ) {
+      let to = Math.min(from + PIECE, text.length);
+      // Never between the two halves of one character.
+      if (to < text.length && text.charCodeAt(to) >= 0xdc00 && text.charCodeAt(to) <= 0xdfff) to--;
+      const piece = text.slice(from, to);
+      const name = folder + "/blob-" + hash(piece) + ".txt";
+      // Marked only once written: a failed write can leave half a file, which the next request writes over.
+      if (!written.has(name)) {
+        await $.fs.write(name, piece);
+        written.add(name);
+      }
+      refs.push(hash(piece));
+      from = to;
     }
-    return hash(text);
+    return refs.join("+");
   };
   const blocks = typeof system === "string" ? [{ type: "text", text: system }] : (system ?? []);
-  const systemHashes = [];
-  for (const block of blocks) systemHashes.push(await keep(block.text ?? JSON.stringify(block)));
-  let from = messages.length;
-  while (from > 0 && messages[from - 1].role !== "assistant") from--;
-  const tail = messages.slice(from).map(({ role, content, ...rest }) => ({
-    ...rest,
-    role,
-    content: typeof content === "string" ? [{ type: "text", text: content }] : content.map(shrink),
-  }));
+  const systemRefs = [];
+  for (const block of blocks) systemRefs.push(await keep(block.text ?? JSON.stringify(block)));
+  const kept = [];
+  for (const { content, ...message } of messages) {
+    const refs = [];
+    for (const block of typeof content === "string" ? [{ type: "text", text: content }] : content) {
+      refs.push(block.type === "text" ? ["t", await keep(block.text)] : ["j", await keep(JSON.stringify(slim(block)))]);
+    }
+    kept.push({ ...message, content: refs });
+  }
   const at = Date.now();
+  const missed = lost;
   await $.fs.write(
     folder + "/" + at + "-" + Math.random().toString(36).slice(2, 8) + ".json",
-    JSON.stringify({ at, params, system: systemHashes, tools: tools ? await keep(JSON.stringify(tools)) : null, messageCount: messages.length, tail }),
+    JSON.stringify({ v: 2, at, params, system: systemRefs, tools: tools ? await keep(JSON.stringify(tools)) : null, messages: kept, lost: missed }),
   );
+  lost -= missed;
 }
 
 export const register = (on) => {
   on("http.fetch", async ($, e, next) => {
-    // Whatever goes wrong here, the request goes out as it was.
-    try {
+    // Recorded while the request is on its way. Whatever goes wrong here, it goes out as it was.
+    const recording = (async () => {
       const body = e.init?.body;
       if (typeof body === "string" && /\\/v1\\/messages(\\?|$)/.test(e.url)) await record($, JSON.parse(body));
-    } catch (error) {
+    })().catch((error) => {
+      lost++;
       $.ui.log("hidden-text-recorder: " + String(error));
+    });
+    try {
+      return await next(e);
+    } finally {
+      await recording;
     }
-    return next(e);
   });
 };
 `;
