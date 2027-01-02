@@ -33,7 +33,8 @@ export function contributePills(client: PluginClientContext) {
     });
   };
   const stop = observeDirectory({
-    list: (options) => client.paseo.agents.list({ ...options, filter: { includeArchived: false } }),
+    // Agents in a background workspace are opened and typed to like any other.
+    list: (options) => client.paseo.agents.list({ ...options, includeBackground: true, filter: { includeArchived: false } }),
     select: (message) => (message.type === "agent_update" ? message.payload : undefined),
     snapshot: (entries) => {
       const ids = new Set(entries.map(({ agent }) => agent.id));
