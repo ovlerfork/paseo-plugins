@@ -26,7 +26,7 @@ import {
 } from "../shared/dashboard";
 import type { Levels } from "../shared/levels";
 import { unsent } from "../shared/questions";
-import { buildTree, findUnit, type LogLine, lineCount } from "../shared/units";
+import { buildTree, findUnit, type LogLine, lineCount, type Unit } from "../shared/units";
 import { minutesSince } from "../shared/format";
 import { clientHeadline, formatClientMinutes, formatClientWorkDone } from "./i18n";
 import { markPanelOpened } from "../shared/rpc";
@@ -251,7 +251,7 @@ function DashboardView({
   const openUnit = openTicket ? findUnit(tree.units, openTicket) : undefined;
   // The Activity line that is open.
   const [openLine, setOpenLine] = useState<{ line: LogLine; unitKey?: string } | null>(null);
-  const dialogTree = { units: tree.units, boards };
+  const dialogTree = { units: tree.units, boards, liveness: (unit: Unit) => unitLiveness(unit, agentRunning) };
   // Questions of other worktrees are asked and answered on their own board.
   const asking = boards.filter(({ dashboard: { questions } }) => questions.open.length || questions.answered.some((question) => unsent(question).length));
   return (

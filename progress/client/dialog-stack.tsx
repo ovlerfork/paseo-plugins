@@ -31,6 +31,7 @@ export type Step = { board?: string } & (
 export interface DialogTree {
   units: Unit[];
   boards: Array<{ root: string; dashboard: Dashboard }>;
+  liveness(unit: Unit): Liveness;
 }
 
 // Paseo gives each dialog its own backdrop, so opening a second one darkens
@@ -107,10 +108,10 @@ export function StackedDialog({
   // The ticket a step is about, as the list has it now.
   const key = top?.kind === "ticket" || top?.kind === "entry" ? top.unitKey : undefined;
   const stepUnit = key ? findUnit(tree?.units ?? (unit ? [unit] : []), key) : undefined;
+  // The feed's own dialog has no `dashboard`: its boards are all in `tree`.
   const boardNow =
-    top?.board && top.board !== context.workspaceDirectory
-      ? (tree?.boards.find((candidate) => candidate.root === top.board)?.dashboard ?? stepUnit?.dashboard)
-      : dashboard;
+    tree?.boards.find((candidate) => candidate.root === top?.board)?.dashboard ??
+    (top?.board && top.board !== context.workspaceDirectory ? stepUnit?.dashboard : dashboard);
   const ticketUnit = key ? stepUnit : unit;
   const ticketBoard = key ? stepUnit?.dashboard : dashboard;
   const ticket = top?.kind === "ticket" ? ticketBoard?.tickets.find((candidate) => candidate.id === top.id) : undefined;
@@ -220,7 +221,7 @@ export function StackedDialog({
                     onOpenLine={openLine}
                     onOpenTicket={openUnit}
                     now={now}
-                    liveness={liveness}
+                    liveness={(key && stepUnit && tree?.liveness(stepUnit)) || liveness}
                     compact={compact}
                     context={stepContext}
                     onOpenAgent={openAgent}

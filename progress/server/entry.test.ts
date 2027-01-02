@@ -105,3 +105,13 @@ test("every line the feed lists opens to what the command wrote", async (t) => {
     if (kind === "change") assert.ok(detail.changes.length, `${kind} ${id}`);
   }
 });
+
+test("a question carried over from an earlier run opens to who asked it", async (t) => {
+  const { shop } = setup(t, { one: { title: "Export worker" } });
+  await run(shop, "one", "start", "Export");
+  await run(shop, "one", "question", "ask", "Colour", "Which colour?", "--recommend", "Blue", "--new");
+  await run(shop, "one", "start", "Import");
+  const [question] = (await readProgress(findStore(shop).directory)).dashboard.questions.open;
+  const detail = await handleGetEntry({ board: shop, kind: "asked", id: question.id, at: question.askedAt }, undefined as never);
+  assert.deepEqual(detail.agent, { id: "one", title: "Export worker" });
+});

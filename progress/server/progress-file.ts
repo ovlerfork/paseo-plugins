@@ -118,6 +118,11 @@ export async function readRunWithCleared(directory: string): Promise<ProgressEve
   return clearedEvents(saved?.events ?? [], run).map(({ event }) => event);
 }
 
+// Every line in the file, of earlier runs too.
+export async function readEvents(directory: string): Promise<ProgressEvent[]> {
+  return ((await readParsed(directory))?.events ?? []).map(({ event }) => event);
+}
+
 // What the file says of agents.
 export async function readRecorded(directory: string): Promise<Recorded> {
   const parsed = await readParsed(directory);

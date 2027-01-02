@@ -45,6 +45,8 @@ function dialogHarness() {
   messages = h.load("client/i18n.ts").messagesFor("en");
   const { StackedDialog } = h.load("client/dialog-stack.tsx");
   const { PreviewContent } = h.load("client/preview.tsx");
+  const { EntryView } = h.load("client/entry.tsx");
+  const { QuestionView } = h.load("client/questions.tsx");
   const find = (node: unknown, type: unknown): Element | undefined => {
     if (!node || typeof node !== "object") return undefined;
     if (Array.isArray(node)) return node.map((child) => find(child, type)).find(Boolean);
@@ -54,7 +56,7 @@ function dialogHarness() {
   return (props: Record<string, unknown>) => {
     slot = 0;
     const modal: Element = StackedDialog(props);
-    return { modal, preview: find(modal, PreviewContent) };
+    return { modal, preview: find(modal, PreviewContent), entry: find(modal, EntryView), question: find(modal, QuestionView) };
   };
 }
 
@@ -104,4 +106,21 @@ test("stepping through the gallery keeps full screen for images and drops to the
   assert.equal(render(props).preview!.props.fullScreen, true);
   render(props).preview!.props.gallery.onSelect(notes);
   assert.equal(render(props).preview!.props.fullScreen, false);
+});
+
+test("a question opens from the feed's own dialog, which has no board of its own", () => {
+  const render = dialogHarness();
+  const question = { id: "Q1", title: "Colour" };
+  const dashboard = { tickets: [], questions: { open: [question], answered: [] } };
+  const line = { kind: "asked", key: "Q1", id: "Q1", at: "2026-01-01T10:00:00.000Z", board: "/repo", dashboard, question };
+  const props = {
+    colors: {},
+    now: 0,
+    onClose() {},
+    context: { workspaceId: "w", workspaceDirectory: "/repo" },
+    tree: { units: [], boards: [{ root: "/repo", dashboard }], liveness: () => "running" },
+    root: { kind: "entry", line, board: "/repo" },
+  };
+  render(props).entry!.props.onOpenQuestion("Q1");
+  assert.equal(render(props).question?.props.question, question);
 });

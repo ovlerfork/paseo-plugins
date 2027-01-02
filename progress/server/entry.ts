@@ -3,7 +3,7 @@ import type { PluginHandlerContext } from "@getpaseo/plugin/server";
 import { entryFacts, type EntryFacts, type EntryRef } from "../shared/entry.ts";
 import type { EntryDetail } from "../shared/rpc.ts";
 import { readAgents } from "./agents.ts";
-import { readRecorded, readRunWithCleared } from "./progress-file.ts";
+import { readEvents, readRecorded, readRunWithCleared } from "./progress-file.ts";
 import { boardRoot } from "./paths.ts";
 import { lastSaid } from "./said.ts";
 import { boardFolder, boardsRemovedSince } from "./store.ts";
@@ -13,7 +13,10 @@ import { boardFolder, boardsRemovedSince } from "./store.ts";
 async function findLine(root: string, ref: EntryRef): Promise<{ facts: EntryFacts; directory: string } | null> {
   const folders = [await boardFolder(root), ...(await boardsRemovedSince(ref.at)).filter((board) => board.root === root).map((board) => board.directory)];
   for (const directory of folders) {
-    const facts = entryFacts(await readRunWithCleared(directory), ref);
+    const run = await readRunWithCleared(directory);
+    // An open question carried over from an earlier run was asked there.
+    const events = ref.kind === "asked" || ref.kind === "answered" ? [...(await readEvents(directory)), ...run] : run;
+    const facts = entryFacts(events, ref);
     if (facts) return { facts, directory };
   }
   return null;
